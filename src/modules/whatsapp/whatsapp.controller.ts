@@ -1,10 +1,20 @@
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { WhatsappService } from './whatsapp.service';
 import { WhatsappMessageStatus } from './entities/whatsapp-message.entity';
 import { AuthGuard } from '../auth/auth.guard';
 import { PermissionsGuard } from '../../shared/guards/permissions.guard';
 import { Permissions } from '../../shared/decorators/permissions.decorator';
-import { IntegrationsStorage } from '../integrations/integrations-storage';
+import { MetaWhatsappService } from '../../shared/services/meta-whatsapp.service';
 import { BulkDispatchService } from './bulk-dispatch.service';
 import { BULK_DEFAULTS } from './anti-ban.constants';
 
@@ -12,7 +22,7 @@ import { BULK_DEFAULTS } from './anti-ban.constants';
 export class WhatsappController {
   constructor(
     private service: WhatsappService,
-    private integrations: IntegrationsStorage,
+    private meta: MetaWhatsappService,
     private bulk: BulkDispatchService,
   ) {}
 
@@ -48,9 +58,8 @@ export class WhatsappController {
   }
 
   /**
-   * Retorna o QR code de pareamento (base64) ou `{ connected: true }` se a
-   * instância já está conectada. A UI usa este endpoint para exibir o QR
-   * enquanto a instância não está `open`.
+   * Compat: Cloud API não usa QR. Retorna connected se as credenciais Meta
+   * estiverem válidas.
    */
   @Get('instance/qr')
   @UseGuards(AuthGuard, PermissionsGuard)
@@ -59,10 +68,6 @@ export class WhatsappController {
     return this.service.getInstanceQR();
   }
 
-  /**
-   * Desconecta a instância WhatsApp. Após isso, o próximo `instance/qr`
-   * retorna um QR novo.
-   */
   @Post('instance/logout')
   @UseGuards(AuthGuard, PermissionsGuard)
   @Permissions('whatsapp', 'edit')
@@ -77,11 +82,6 @@ export class WhatsappController {
     return this.service.sendText(body);
   }
 
-  /**
-   * Cria uma campanha em massa. Enfileira (não envia) mensagens para cada
-   * destinatário. O cron drenador (BulkDispatchCron) processa respeitando
-   * todas as camadas anti-ban.
-   */
   @Post('bulk/dispatch')
   @UseGuards(AuthGuard, PermissionsGuard)
   @Permissions('whatsapp', 'edit')
@@ -97,7 +97,6 @@ export class WhatsappController {
     return this.bulk.createBulk(body);
   }
 
-  /** Retorna contadores agregados por dispatchId para acompanhamento na UI. */
   @Get('bulk/status')
   @UseGuards(AuthGuard, PermissionsGuard)
   @Permissions('whatsapp', 'view')
@@ -105,7 +104,6 @@ export class WhatsappController {
     return this.bulk.getDispatchStatus(dispatchId);
   }
 
-  /** Expõe os limites anti-ban atuais para a UI exibir no card de configuração. */
   @Get('bulk/limits')
   @UseGuards(AuthGuard, PermissionsGuard)
   @Permissions('whatsapp', 'view')
@@ -114,47 +112,58 @@ export class WhatsappController {
   }
 
   /**
-   * Webhook público da Z-API (status de entrega).
-   * Sem @UseGuards e sem @Permissions: deve continuar acessível sem JWT.
-   *
-   * Payload típico:
-   *   { type: 'MessageStatusCallback', messageId, status: 'SENT|DELIVERED|READ|FAILED', phone, error?: { message } }
-   *
-   * Autenticação: Z-API envia `Client-Token` em todas as chamadas de webhook.
-   * Aceita também `webhookSecret` no body como fallback para contas antigas.
+   * Handshake do webhook Meta (GET).
+   * Configure no App Dashboard:
+   *   Callback URL: https://<api>/api/whatsapp/webhook/meta
+   *   Verify Token: o mesmo de Configurações › Integrações.
    */
-  @Post('webhook/zapi')
+  @Get('webhook/meta')
+  async webhookVerify(
+    @Query('hub.mode') mode?: string,
+    @Query('hub.verify_token') token?: string,
+    @Query('hub.challenge') challenge?: string,
+    @Res() res?: any,
+  ) {
+    const ok = this.meta.verifyWebhookChallenge(mode, token, challenge);
+    if (ok == null) {
+      return res.status(403).send('Forbidden');
+    }
+    return res.status(200).send(ok);
+  }
+
+  /**
+   * Eventos de status (sent/delivered/read/failed) da Cloud API.
+   * Sem JWT. Valida X-Hub-Signature-256 quando App Secret estiver preenchido.
+   */
+  @Post('webhook/meta')
   async webhook(@Body() body: any, @Req() req: any) {
-    const cfg = this.integrations.getOne('zapi');
-    const providedHeader =
-      req.headers['client-token'] || req.headers['x-client-token'];
-    const provided = providedHeader || body?.webhookSecret;
-    const okAuth =
-      (cfg.clientToken && providedHeader === cfg.clientToken) ||
-      (cfg.webhookSecret && provided === cfg.webhookSecret) ||
-      (!cfg.clientToken && !cfg.webhookSecret);
-    if (!okAuth) {
-      return { ok: false, message: 'Token inválido' };
+    const signature = req.headers['x-hub-signature-256'] as string | undefined;
+    const rawBody: Buffer | undefined = req.rawBody;
+    if (!this.meta.verifyWebhookSignature(rawBody, signature)) {
+      return { ok: false, message: 'Assinatura inválida' };
     }
 
-    const messageId = body?.messageId || body?.data?.messageId;
-    const status = this.mapStatus(body?.status || body?.data?.status);
-    if (!messageId || !status) {
-      return { ok: true, ignored: true };
+    const updates = this.meta.parseStatusUpdates(body);
+    for (const u of updates) {
+      const status = this.mapMetaStatus(u.status);
+      if (!status) continue;
+      await this.service.updateFromWebhook(u.messageId, status, u.errorMessage);
     }
-
-    const errorMessage =
-      body?.status === 'FAILED' ? body?.error?.message || 'FAILED' : undefined;
-    await this.service.updateFromWebhook(messageId, status, errorMessage);
     return { ok: true };
   }
 
-  private mapStatus(s: string | number): WhatsappMessageStatus | null {
-    const v = String(s || '').toUpperCase();
-    if (v === 'SENT') return WhatsappMessageStatus.SENT;
-    if (v === 'DELIVERED') return WhatsappMessageStatus.DELIVERED;
-    if (v === 'READ') return WhatsappMessageStatus.READ;
-    if (v === 'FAILED' || v === 'ERROR') return WhatsappMessageStatus.FAILED;
+  /** Mantido por compatibilidade com callbacks antigos da Z-API (no-op). */
+  @Post('webhook/zapi')
+  async webhookLegacyZapi() {
+    return { ok: true, deprecated: true, message: 'Use /api/whatsapp/webhook/meta' };
+  }
+
+  private mapMetaStatus(s: string): WhatsappMessageStatus | null {
+    const v = String(s || '').toLowerCase();
+    if (v === 'sent') return WhatsappMessageStatus.SENT;
+    if (v === 'delivered') return WhatsappMessageStatus.DELIVERED;
+    if (v === 'read') return WhatsappMessageStatus.READ;
+    if (v === 'failed') return WhatsappMessageStatus.FAILED;
     return null;
   }
 }

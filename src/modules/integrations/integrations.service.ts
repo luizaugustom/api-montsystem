@@ -1,10 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import axios from 'axios';
 import { IntegrationsStorage, IntegrationKey, IntegrationsData } from './integrations-storage';
+import { InterPixService } from '../../shared/services/inter-pix.service';
 
 @Injectable()
 export class IntegrationsService {
-  constructor(private storage: IntegrationsStorage) {}
+  constructor(
+    private storage: IntegrationsStorage,
+    private interPix: InterPixService,
+  ) {}
 
   getAll(mask = true) {
     const data = this.storage.get();
@@ -26,14 +30,14 @@ export class IntegrationsService {
     const cfg = this.storage.getOne(key);
     try {
       switch (key) {
-        case 'unimake':
-          return await this.testUnimake(cfg as any);
+        case 'banco-inter':
+          return await this.testBancoInter();
         case 'focus-nfe':
           return await this.testFocusNfe(cfg as any);
         case 'resend':
           return await this.testResend(cfg as any);
-        case 'zapi':
-          return await this.testZapi(cfg as any);
+        case 'meta-whatsapp':
+          return await this.testMetaWhatsapp(cfg as any);
         default:
           return { ok: false, message: 'Integração desconhecida' };
       }
@@ -42,24 +46,8 @@ export class IntegrationsService {
     }
   }
 
-  private async testUnimake(cfg: { apiUrl: string; apiKey: string }): Promise<{ ok: boolean; message: string; details?: any }> {
-    if (!cfg.apiKey) return { ok: false, message: 'API key não configurada' };
-    try {
-      // A maioria dos endpoints Unimake exige POST; para "test" basta validar o endpoint base.
-      // Tenta OPTIONS/HEAD primeiro, depois fallback para um endpoint leve.
-      const res = await axios.get(`${cfg.apiUrl.replace(/\/$/, '')}/`, {
-        headers: { Authorization: `Bearer ${cfg.apiKey}` },
-        timeout: 8000,
-        validateStatus: () => true,
-      });
-      // Considera OK qualquer resposta (mesmo 404) que não seja 401/403
-      if (res.status === 401 || res.status === 403) {
-        return { ok: false, message: 'API key inválida ou sem permissão', details: { status: res.status } };
-      }
-      return { ok: true, message: `Endpoint Unimake acessível (status ${res.status})`, details: { status: res.status } };
-    } catch (e: any) {
-      return { ok: false, message: `Falha de rede: ${e?.message || e}` };
-    }
+  private async testBancoInter() {
+    return this.interPix.testConnection();
   }
 
   private async testFocusNfe(cfg: { baseUrl: string; token: string; ambiente: string }): Promise<{ ok: boolean; message: string; details?: any }> {
@@ -99,22 +87,39 @@ export class IntegrationsService {
     }
   }
 
-  private async testZapi(cfg: { instanceId: string; token: string; clientToken: string }): Promise<{ ok: boolean; message: string; details?: any }> {
-    if (!cfg.instanceId || !cfg.token) {
-      return { ok: false, message: 'Instance ID e Token são obrigatórios' };
+  private async testMetaWhatsapp(cfg: {
+    phoneNumberId: string;
+    accessToken: string;
+    apiVersion?: string;
+  }): Promise<{ ok: boolean; message: string; details?: any }> {
+    if (!cfg.phoneNumberId || !cfg.accessToken) {
+      return { ok: false, message: 'Phone Number ID e Access Token são obrigatórios' };
     }
-    const url = `https://api.z-api.io/instances/${cfg.instanceId}/token/${cfg.token}/status`;
-    const headers: Record<string, string> = {};
-    if (cfg.clientToken) headers['Client-Token'] = cfg.clientToken;
+    const version = (cfg.apiVersion || 'v21.0').replace(/^\/*/, '');
+    const url = `https://graph.facebook.com/${version}/${cfg.phoneNumberId}`;
     try {
-      const res = await axios.get(url, { headers, timeout: 8000, validateStatus: () => true });
+      const res = await axios.get(url, {
+        params: { fields: 'display_phone_number,verified_name' },
+        headers: { Authorization: `Bearer ${cfg.accessToken}` },
+        timeout: 8000,
+        validateStatus: () => true,
+      });
       if (res.status === 200) {
-        return { ok: true, message: 'Conectado à Z-API', details: res.data };
+        const name = res.data?.verified_name || res.data?.display_phone_number || '';
+        return {
+          ok: true,
+          message: name ? `Meta WhatsApp OK (${name})` : 'Meta WhatsApp OK',
+          details: res.data,
+        };
       }
       if (res.status === 401 || res.status === 403) {
-        return { ok: false, message: 'Token ou Client-Token inválido', details: res.data };
+        return { ok: false, message: 'Access Token inválido ou sem permissão', details: res.data };
       }
-      return { ok: false, message: `Falha ao contatar Z-API (status ${res.status})`, details: res.data };
+      return {
+        ok: false,
+        message: res.data?.error?.message || `Falha Graph API (status ${res.status})`,
+        details: res.data,
+      };
     } catch (e: any) {
       return { ok: false, message: `Falha de rede: ${e?.message || e}` };
     }

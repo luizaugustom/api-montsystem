@@ -5,18 +5,20 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { IntegrationSettings } from './entities/integration-settings.entity';
 
-export type IntegrationKey = 'unimake' | 'focus-nfe' | 'resend' | 'zapi';
+export type IntegrationKey = 'banco-inter' | 'focus-nfe' | 'resend' | 'meta-whatsapp';
 
-export interface UnimakeConfig {
-  apiUrl: string;
-  apiKey: string;
-  banco: string;
-  agencia: string;
-  conta: string;
-  convenio: string;
-  carteira: string;
-  especie: string;
-  instrucoes: string;
+/** Banco Inter — PIX CobV (cobrança com vencimento) via API Empresas. */
+export interface BancoInterConfig {
+  clientId: string;
+  clientSecret: string;
+  /** Chave PIX de recebimento (EVP/CNPJ/email/telefone). */
+  chavePix: string;
+  /** Conteúdo PEM do certificado (.crt). */
+  certPem: string;
+  /** Conteúdo PEM da chave privada (.key). */
+  keyPem: string;
+  contaCorrente: string;
+  ambiente: 'sandbox' | 'producao';
   multaPercent: number;
   jurosPercent: number;
   webhookSecret: string;
@@ -35,34 +37,35 @@ export interface ResendConfig {
   from: string;
 }
 
-export interface ZapiConfig {
-  instanceId: string;
-  token: string;
-  clientToken: string;
-  webhookSecret: string;
+/** WhatsApp Cloud API (Meta). Sem QR — credenciais do Business Manager. */
+export interface MetaWhatsappConfig {
+  phoneNumberId: string;
+  accessToken: string;
+  wabaId: string;
+  appSecret: string;
+  verifyToken: string;
+  apiVersion: string;
 }
 
 export interface IntegrationsData {
-  unimake: UnimakeConfig;
+  'banco-inter': BancoInterConfig;
   'focus-nfe': FocusNfeConfig;
   resend: ResendConfig;
-  zapi: ZapiConfig;
+  'meta-whatsapp': MetaWhatsappConfig;
 }
 
 const DEFAULTS: IntegrationsData = {
-  unimake: {
-    apiUrl: process.env.UNIMAKE_API_URL || 'https://api.unimake.com.br',
-    apiKey: process.env.UNIMAKE_API_KEY || '',
-    banco: process.env.UNIMAKE_BANCO || '756',
-    agencia: process.env.UNIMAKE_AGENCIA || '',
-    conta: process.env.UNIMAKE_CONTA || '',
-    convenio: process.env.UNIMAKE_CONVENIO || '',
-    carteira: process.env.UNIMAKE_CARTEIRA || '1',
-    especie: process.env.UNIMAKE_ESPECIE || 'R$',
-    instrucoes: process.env.UNIMAKE_INSTRUCOES || 'Não receber após vencimento',
-    multaPercent: Number(process.env.UNIMAKE_MULTA_PERCENT || 2),
-    jurosPercent: Number(process.env.UNIMAKE_JUROS_PERCENT || 1),
-    webhookSecret: process.env.UNIMAKE_WEBHOOK_SECRET || '',
+  'banco-inter': {
+    clientId: process.env.INTER_CLIENT_ID || '',
+    clientSecret: process.env.INTER_CLIENT_SECRET || '',
+    chavePix: process.env.INTER_CHAVE_PIX || '',
+    certPem: process.env.INTER_CERT_PEM || '',
+    keyPem: process.env.INTER_KEY_PEM || '',
+    contaCorrente: process.env.INTER_CONTA_CORRENTE || '',
+    ambiente: (process.env.INTER_AMBIENTE as 'sandbox' | 'producao') || 'sandbox',
+    multaPercent: Number(process.env.INTER_MULTA_PERCENT || 2),
+    jurosPercent: Number(process.env.INTER_JUROS_PERCENT || 1),
+    webhookSecret: process.env.INTER_WEBHOOK_SECRET || '',
   },
   'focus-nfe': {
     baseUrl: process.env.FOCUS_NFE_BASE_URL || 'https://api.focusnfe.com.br',
@@ -75,11 +78,13 @@ const DEFAULTS: IntegrationsData = {
     apiKey: process.env.RESEND_API_KEY || '',
     from: process.env.RESEND_FROM || 'Mont System <noreply@montsystem.com>',
   },
-  zapi: {
-    instanceId: process.env.ZAPI_INSTANCE_ID || '',
-    token: process.env.ZAPI_TOKEN || '',
-    clientToken: process.env.ZAPI_CLIENT_TOKEN || '',
-    webhookSecret: process.env.ZAPI_WEBHOOK_SECRET || '',
+  'meta-whatsapp': {
+    phoneNumberId: process.env.META_WA_PHONE_NUMBER_ID || '',
+    accessToken: process.env.META_WA_ACCESS_TOKEN || '',
+    wabaId: process.env.META_WA_WABA_ID || '',
+    appSecret: process.env.META_WA_APP_SECRET || '',
+    verifyToken: process.env.META_WA_VERIFY_TOKEN || '',
+    apiVersion: process.env.META_WA_API_VERSION || 'v21.0',
   },
 };
 
@@ -88,10 +93,10 @@ const INTEGRATIONS_SINGLETON_ID = '00000000-0000-0000-0000-000000000002';
 
 /** Campos sensíveis que, se vierem mascarados do front, não devem sobrescrever o valor real. */
 const SECRET_FIELDS: Record<IntegrationKey, string[]> = {
-  unimake: ['apiKey', 'webhookSecret'],
+  'banco-inter': ['clientSecret', 'certPem', 'keyPem', 'webhookSecret'],
   'focus-nfe': ['token'],
   resend: ['apiKey'],
-  zapi: ['token', 'clientToken', 'webhookSecret'],
+  'meta-whatsapp': ['accessToken', 'appSecret'],
 };
 
 function isMaskedSecret(value: unknown): boolean {
@@ -118,19 +123,26 @@ function mergeAll(
   partial: Partial<IntegrationsData>,
 ): IntegrationsData {
   return {
-    unimake: mergeIntegration('unimake', current.unimake, partial.unimake),
+    'banco-inter': mergeIntegration('banco-inter', current['banco-inter'], partial['banco-inter']),
     'focus-nfe': mergeIntegration('focus-nfe', current['focus-nfe'], partial['focus-nfe']),
     resend: mergeIntegration('resend', current.resend, partial.resend),
-    zapi: mergeIntegration('zapi', current.zapi, partial.zapi),
+    'meta-whatsapp': mergeIntegration(
+      'meta-whatsapp',
+      current['meta-whatsapp'],
+      partial['meta-whatsapp'],
+    ),
   };
 }
 
 function withDefaults(persisted: Partial<IntegrationsData> | null | undefined): IntegrationsData {
   return {
-    unimake: { ...DEFAULTS.unimake, ...(persisted?.unimake || {}) },
+    'banco-inter': { ...DEFAULTS['banco-inter'], ...(persisted?.['banco-inter'] || {}) },
     'focus-nfe': { ...DEFAULTS['focus-nfe'], ...(persisted?.['focus-nfe'] || {}) },
     resend: { ...DEFAULTS.resend, ...(persisted?.resend || {}) },
-    zapi: { ...DEFAULTS.zapi, ...(persisted?.zapi || {}) },
+    'meta-whatsapp': {
+      ...DEFAULTS['meta-whatsapp'],
+      ...(persisted?.['meta-whatsapp'] || {}),
+    },
   };
 }
 
@@ -209,10 +221,10 @@ export class IntegrationsStorage implements OnModuleInit {
 
   get(): IntegrationsData {
     return {
-      unimake: { ...this.cache.unimake },
+      'banco-inter': { ...this.cache['banco-inter'] },
       'focus-nfe': { ...this.cache['focus-nfe'] },
       resend: { ...this.cache.resend },
-      zapi: { ...this.cache.zapi },
+      'meta-whatsapp': { ...this.cache['meta-whatsapp'] },
     };
   }
 
@@ -232,21 +244,30 @@ export class IntegrationsStorage implements OnModuleInit {
    */
   mask(data: IntegrationsData): IntegrationsData {
     return {
-      unimake: {
-        ...data.unimake,
-        apiKey: data.unimake.apiKey ? maskKey(data.unimake.apiKey) : '',
-        webhookSecret: data.unimake.webhookSecret ? maskKey(data.unimake.webhookSecret) : '',
+      'banco-inter': {
+        ...data['banco-inter'],
+        clientSecret: data['banco-inter'].clientSecret
+          ? maskKey(data['banco-inter'].clientSecret)
+          : '',
+        certPem: data['banco-inter'].certPem ? maskKey(data['banco-inter'].certPem) : '',
+        keyPem: data['banco-inter'].keyPem ? maskKey(data['banco-inter'].keyPem) : '',
+        webhookSecret: data['banco-inter'].webhookSecret
+          ? maskKey(data['banco-inter'].webhookSecret)
+          : '',
       },
       'focus-nfe': {
         ...data['focus-nfe'],
         token: data['focus-nfe'].token ? maskKey(data['focus-nfe'].token) : '',
       },
       resend: { ...data.resend, apiKey: data.resend.apiKey ? maskKey(data.resend.apiKey) : '' },
-      zapi: {
-        ...data.zapi,
-        token: data.zapi.token ? maskKey(data.zapi.token) : '',
-        clientToken: data.zapi.clientToken ? maskKey(data.zapi.clientToken) : '',
-        webhookSecret: data.zapi.webhookSecret ? maskKey(data.zapi.webhookSecret) : '',
+      'meta-whatsapp': {
+        ...data['meta-whatsapp'],
+        accessToken: data['meta-whatsapp'].accessToken
+          ? maskKey(data['meta-whatsapp'].accessToken)
+          : '',
+        appSecret: data['meta-whatsapp'].appSecret
+          ? maskKey(data['meta-whatsapp'].appSecret)
+          : '',
       },
     };
   }

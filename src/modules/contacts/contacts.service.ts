@@ -1,14 +1,14 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { ContactsRepository } from './contacts.repository';
 import { Contact } from './entities/contact.entity';
-import { ZapiService } from '../../shared/services/zapi.service';
+import { MetaWhatsappService } from '../../shared/services/meta-whatsapp.service';
 
 @Injectable()
 export class ContactsService {
   constructor(private repo: ContactsRepository) {}
 
   async create(data: Partial<Contact>): Promise<Contact> {
-    const phone = ZapiService.normalizePhone(data.phone || '');
+    const phone = MetaWhatsappService.normalizePhone(data.phone || '');
     if (!phone) {
       throw new BadRequestException('Telefone inválido');
     }
@@ -33,7 +33,7 @@ export class ContactsService {
 
   async update(id: string, patch: Partial<Contact>) {
     if (patch.phone !== undefined) {
-      const normalized = ZapiService.normalizePhone(patch.phone || '');
+      const normalized = MetaWhatsappService.normalizePhone(patch.phone || '');
       if (!normalized) {
         throw new BadRequestException('Telefone inválido');
       }

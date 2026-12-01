@@ -1,17 +1,19 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import * as path from 'path';
 import { BoletosRepository } from './boletos.repository';
 import { Boleto, BoletoStatus } from './entities/boleto.entity';
-import { UnimakeService, UnimakeEmitirPayload } from '../../shared/services/unimake.service';
+import { InterPixService } from '../../shared/services/inter-pix.service';
 import { CustomersRepository } from '../customers/customers.repository';
-import { buildCustomerAddress } from '../customers/customer-address';
 import { MonthlyCharge, MonthlyChargeStatus } from '../monthly-charges/entities/monthly-charge.entity';
 import { MonthlyChargesRepository } from '../monthly-charges/monthly-charges.repository';
 import { SalesRepository } from '../sales/sales.repository';
 import { Sale } from '../sales/entities/sale.entity';
 import dayjs from 'dayjs';
 
+/**
+ * Cobranças PIX (Banco Inter). A tabela/rotas ainda se chamam "boletos" por
+ * compatibilidade; a emissão é sempre PIX CobV — não há mais boleto bancário.
+ */
 @Injectable()
 export class BoletosService {
   private readonly logger = new Logger(BoletosService.name);
@@ -21,21 +23,18 @@ export class BoletosService {
     private customersRepo: CustomersRepository,
     private monthlyRepo: MonthlyChargesRepository,
     private salesRepo: SalesRepository,
-    private unimake: UnimakeService,
+    private inter: InterPixService,
     private events: EventEmitter2,
   ) {}
 
   /**
-   * Emite boleto vinculado a exatamente uma origem: `saleId` (venda) OU
-   * `monthlyChargeId` (mensalidade). O par XOR é garantido também pelo
-   * CHECK `CHK_boleto_exactly_one_origin` no Postgres. Sem boleto avulso.
+   * Emite cobrança PIX vinculada a exatamente uma origem: `saleId` XOR `monthlyChargeId`.
    */
   async issue(opts: {
     saleId?: string;
     monthlyChargeId?: string;
     nossoNumero?: string;
   }): Promise<Boleto> {
-    // XOR: exatamente um dos dois precisa estar presente.
     const hasSale = !!opts.saleId;
     const hasCharge = !!opts.monthlyChargeId;
     if (hasSale === hasCharge) {
@@ -54,7 +53,6 @@ export class BoletosService {
     let boletoChargeId: string | undefined;
 
     if (opts.saleId) {
-      // --- Branch venda ---
       sale = await this.salesRepo.findOne(opts.saleId);
       if (!sale) throw new NotFoundException('Venda não encontrada');
       if (!sale.clientId) {
@@ -71,7 +69,6 @@ export class BoletosService {
       descricao = sale.productDescription || `Venda ${sale.id}`;
       boletoSaleId = sale.id;
     } else {
-      // --- Branch mensalidade ---
       charge = await this.monthlyRepo.findById(opts.monthlyChargeId!);
       if (!charge) throw new NotFoundException('Mensalidade não encontrada');
       customer = await this.customersRepo.findOne(charge.customerId);
@@ -80,41 +77,35 @@ export class BoletosService {
       vencimento = charge.vencimento;
       descricao = `Mensalidade ${dayjs(charge.competencia).format('MM/YYYY')} - ${customer.name}`;
       boletoChargeId = charge.id;
-      // Por design: boleto de mensalidade carrega apenas o `monthlyChargeId`.
-      // A relação venda↔boleto via mensalidade continua consultável via
-      // `Sale.monthlyCharges → charge.boletoId`.
     }
 
     if (!customer.cpfOrCnpj) {
       throw new BadRequestException('Cliente sem CPF/CNPJ cadastrado');
     }
-    if (!customer.phone) {
-      throw new BadRequestException('Cliente sem telefone cadastrado');
-    }
 
     const valor = valorCents / 100;
+    const txid = opts.nossoNumero
+      ? opts.nossoNumero.replace(/[^a-zA-Z0-9]/g, '').slice(0, 35)
+      : InterPixService.makeTxid(boletoChargeId || boletoSaleId);
 
-    const payload: UnimakeEmitirPayload = {
-      nossoNumero: opts.nossoNumero,
+    const res = await this.inter.emitirCobranca({
+      txid,
+      valor,
+      vencimento,
       pagador: {
         nome: customer.name,
         cpfCnpj: customer.cpfOrCnpj.replace(/\D/g, ''),
         email: customer.email,
-        telefone: customer.phone,
-        endereco: buildCustomerAddress(customer),
       },
-      valor,
-      vencimento,
       descricao,
       referencia: boletoChargeId || boletoSaleId!,
-    };
+    });
 
-    const res = await this.unimake.emitirBoleto(payload);
     if (!res.sucesso) {
-      this.logger.error(`Unimake falhou: ${res.mensagem}`);
-      // Grava boleto com erro para auditoria
+      this.logger.error(`Inter PIX falhou: ${res.mensagem}`);
       await this.repo.create({
-        nossoNumero: opts.nossoNumero || `ERR-${Date.now()}`,
+        nossoNumero: res.txid || txid || `ERR-${Date.now()}`,
+        banco: '077',
         customerId: customer.id,
         saleId: boletoSaleId,
         monthlyChargeId: boletoChargeId,
@@ -122,39 +113,35 @@ export class BoletosService {
         vencimento,
         status: BoletoStatus.ERROR,
         errorMessage: res.mensagem,
-        payloadJson: payload as any,
+        payloadJson: { provider: 'banco-inter', raw: res.raw },
       });
-      throw new BadRequestException(`Erro ao emitir boleto: ${res.mensagem}`);
+      throw new BadRequestException(`Erro ao emitir PIX: ${res.mensagem}`);
     }
 
-    // Cria registro
     const boleto = await this.repo.create({
-      nossoNumero: res.nossoNumero,
+      nossoNumero: res.txid,
+      banco: '077',
       customerId: customer.id,
       saleId: boletoSaleId,
       monthlyChargeId: boletoChargeId,
       valorCents,
       vencimento,
       status: BoletoStatus.ISSUED,
-      linhaDigitavel: res.linhaDigitavel,
-      codigoBarras: res.codigoBarras,
-      urlPdf: res.urlPdf,
-      urlXml: res.urlXml,
-      unimakeId: res.id,
-      payloadJson: payload as any,
+      // Reaproveita linhaDigitavel para o "copia e cola" do PIX.
+      linhaDigitavel: res.pixCopiaCola,
+      codigoBarras: undefined,
+      urlPdf: undefined,
+      unimakeId: res.location,
+      payloadJson: {
+        provider: 'banco-inter',
+        pixCopiaCola: res.pixCopiaCola,
+        qrCodeBase64: res.qrCodeBase64,
+        location: res.location,
+        status: res.status,
+        raw: res.raw,
+      },
     });
 
-    // Baixa o PDF para cache local
-    if (res.urlPdf) {
-      const localPath = path.join(process.cwd(), 'storage', 'boletos', 'pdf', `${boleto.nossoNumero}.pdf`);
-      this.unimake.downloadPdf(res.urlPdf, localPath)
-        .then((ok) => {
-          if (ok) this.repo.save({ ...boleto, localPdfPath: localPath } as any);
-        })
-        .catch((e) => this.logger.warn(`Falha cache PDF: ${e?.message}`));
-    }
-
-    // Vincula à mensalidade (apenas no branch mensalidade)
     if (charge) {
       charge.boletoId = boleto.id;
       charge.status = MonthlyChargeStatus.BOLETO_ISSUED;
@@ -171,29 +158,15 @@ export class BoletosService {
 
   async findOne(id: string) {
     const b = await this.repo.findById(id);
-    if (!b) throw new NotFoundException('Boleto não encontrado');
+    if (!b) throw new NotFoundException('Cobrança PIX não encontrada');
     return b;
   }
 
-  async getPdf(id: string): Promise<{ path: string; filename: string } | null> {
-    const b = await this.findOne(id);
-    if (b.localPdfPath) return { path: b.localPdfPath, filename: `${b.nossoNumero}.pdf` };
-    if (b.urlPdf) {
-      const localPath = path.join(process.cwd(), 'storage', 'boletos', 'pdf', `${b.nossoNumero}.pdf`);
-      const ok = await this.unimake.downloadPdf(b.urlPdf, localPath);
-      if (ok) {
-        b.localPdfPath = localPath;
-        await this.repo.save(b);
-        return { path: localPath, filename: `${b.nossoNumero}.pdf` };
-      }
-    }
+  /** PDF de boleto não existe mais — PIX usa QR / copia-e-cola. */
+  async getPdf(_id: string): Promise<{ path: string; filename: string } | null> {
     return null;
   }
 
-  /**
-   * Marca um boleto como pago. Chamado pelo webhook ou cron.
-   * Emite evento boleto.paid que será capturado pelos listeners.
-   */
   async markAsPaid(opts: {
     boletoId?: string;
     nossoNumero?: string;
@@ -203,14 +176,14 @@ export class BoletosService {
     let boleto: Boleto | null = null;
     if (opts.boletoId) boleto = await this.repo.findById(opts.boletoId);
     if (!boleto && opts.nossoNumero) boleto = await this.repo.findByNossoNumero(opts.nossoNumero);
-    if (!boleto) throw new NotFoundException('Boleto não encontrado');
+    if (!boleto) throw new NotFoundException('Cobrança PIX não encontrada');
 
     if (boleto.status === BoletoStatus.PAID) {
-      this.logger.log(`Boleto ${boleto.nossoNumero} já estava pago (idempotente)`);
+      this.logger.log(`PIX ${boleto.nossoNumero} já estava pago (idempotente)`);
       return boleto;
     }
     if (boleto.status === BoletoStatus.CANCELLED) {
-      throw new BadRequestException('Boleto cancelado não pode ser marcado como pago');
+      throw new BadRequestException('Cobrança cancelada não pode ser marcada como paga');
     }
 
     boleto.status = BoletoStatus.PAID;
@@ -225,34 +198,31 @@ export class BoletosService {
   async cancel(id: string): Promise<Boleto> {
     const b = await this.findOne(id);
     if (b.status === BoletoStatus.PAID) {
-      throw new BadRequestException('Boleto já pago não pode ser cancelado');
+      throw new BadRequestException('Cobrança já paga não pode ser cancelada');
     }
-    const res = await this.unimake.cancelarBoleto(b.nossoNumero);
+    const res = await this.inter.cancelarCobranca(b.nossoNumero);
     if (!res.sucesso) {
-      this.logger.warn(`Unimake cancelar falhou: ${res.mensagem}`);
+      this.logger.warn(`Inter cancelar PIX falhou: ${res.mensagem}`);
     }
     b.status = BoletoStatus.CANCELLED;
     await this.repo.save(b);
     return b;
   }
 
-  /**
-   * Cron de reconciliação: consulta Unimake para boletos pendentes próximos do vencimento.
-   */
   async reconcilePending(): Promise<{ checked: number; updated: number }> {
     const pending = await this.repo.findAll({ status: BoletoStatus.ISSUED, limit: 500 });
     let updated = 0;
     for (const b of pending) {
-      const status = await this.unimake.consultarBoleto(b.nossoNumero);
-      if (status.situacao === 'pago' || status.situacao === 'liquidado' || status.situacao === 'baixa') {
+      const status = await this.inter.consultarCobranca(b.nossoNumero);
+      if (status.situacao === 'pago') {
         await this.markAsPaid({
           boletoId: b.id,
           paidAmountCents: status.valorPago ? Math.round(status.valorPago * 100) : b.valorCents,
           paidAt: status.dataPagamento,
         });
         updated++;
-      } else if (status.situacao === 'vencido' || status.situacao === 'atrasado') {
-        b.status = BoletoStatus.OVERDUE;
+      } else if (status.situacao === 'cancelado') {
+        b.status = BoletoStatus.CANCELLED;
         await this.repo.save(b);
         updated++;
       }

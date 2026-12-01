@@ -14,10 +14,10 @@ if (envFile) {
   dotenv.config({ path: envFile });
 }
 
-// Z-API: credenciais ficam em storage/config/integrations.json (configuradas via /integracoes).
-// As envs ZAPI_* abaixo só servem como defaults iniciais quando integrations.json ainda não existe.
+// WhatsApp Meta: credenciais em Postgres (Configurações › Integrações).
+// Envs META_WA_* só servem como defaults iniciais.
 console.log(
-  `[main] Z-API configurada? ${!!(process.env.ZAPI_INSTANCE_ID && process.env.ZAPI_TOKEN)}`,
+  `[main] Meta WhatsApp configurada? ${!!(process.env.META_WA_PHONE_NUMBER_ID && process.env.META_WA_ACCESS_TOKEN)}`,
 );
 
 import 'reflect-metadata';
@@ -48,7 +48,8 @@ function resolveCorsOrigins(): string[] {
 }
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // rawBody=true: necessário para validar X-Hub-Signature-256 do webhook Meta.
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   const corsOrigins = resolveCorsOrigins();
   console.log(`[boot] CORS_ORIGINS => ${corsOrigins.join(' | ')}`);
 

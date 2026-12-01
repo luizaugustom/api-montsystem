@@ -2,7 +2,7 @@ import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { WhatsappRepository } from './whatsapp.repository';
 import { WhatsappMessage, WhatsappMessageStatus } from './entities/whatsapp-message.entity';
-import { ZapiService } from '../../shared/services/zapi.service';
+import { MetaWhatsappService } from '../../shared/services/meta-whatsapp.service';
 import { AntiBanService } from './anti-ban.service';
 import { ContactsService } from '../contacts/contacts.service';
 import { CustomersService } from '../customers/customers.service';
@@ -23,7 +23,7 @@ export class BulkDispatchService {
 
   constructor(
     private repo: WhatsappRepository,
-    private zapi: ZapiService,
+    private meta: MetaWhatsappService,
     private antiBan: AntiBanService,
     private contacts: ContactsService,
     private customers: CustomersService,
@@ -146,7 +146,7 @@ export class BulkDispatchService {
       }
 
       try {
-        const res = await this.zapi.sendText({ phone: msg.phone, message: msg.text || '' });
+        const res = await this.meta.sendText({ phone: msg.phone, message: msg.text || '' });
         if (res.error) {
           msg.status = WhatsappMessageStatus.FAILED;
           msg.errorMessage = res.error;
@@ -187,7 +187,7 @@ export class BulkDispatchService {
       if (!recheck.allowed) break;
 
       try {
-        const res = await this.zapi.sendText({ phone: msg.phone, message: msg.text || '' });
+        const res = await this.meta.sendText({ phone: msg.phone, message: msg.text || '' });
         if (res.error) {
           msg.status = WhatsappMessageStatus.FAILED;
           msg.errorMessage = res.error;

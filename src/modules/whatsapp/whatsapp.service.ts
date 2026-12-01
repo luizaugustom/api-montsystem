@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { WhatsappRepository } from './whatsapp.repository';
-import { ZapiService } from '../../shared/services/zapi.service';
+import { MetaWhatsappService } from '../../shared/services/meta-whatsapp.service';
 import { WhatsappMessage, WhatsappMessageStatus } from './entities/whatsapp-message.entity';
 import { renderTemplate, WhatsAppTemplateKey } from '../../shared/templates/whatsapp/whatsapp-templates';
 
@@ -10,7 +10,7 @@ export class WhatsappService {
 
   constructor(
     private repo: WhatsappRepository,
-    private zapi: ZapiService,
+    private meta: MetaWhatsappService,
   ) {}
 
   /**
@@ -57,7 +57,7 @@ export class WhatsappService {
     dispatchId?: string;
     scheduledAt?: Date;
   }): Promise<WhatsappMessage> {
-    const normalized = ZapiService.normalizePhone(opts.phone);
+    const normalized = MetaWhatsappService.normalizePhone(opts.phone);
     if (!normalized) {
       const msg = this.repo.create({
         phone: opts.phone,
@@ -88,16 +88,16 @@ export class WhatsappService {
       scheduledAt: opts.isBulk ? opts.scheduledAt : null,
     });
 
-    if (!this.zapi.isConfigured()) {
+    if (!this.meta.isConfigured()) {
       queued.status = WhatsappMessageStatus.FAILED;
-      queued.errorMessage = 'Z-API não configurada';
+      queued.errorMessage = 'WhatsApp Meta não configurado';
       return this.repo.save(queued);
     }
 
     try {
       let res;
       if (opts.mediaUrl) {
-        res = await this.zapi.sendMedia({
+        res = await this.meta.sendMedia({
           phone: normalized,
           mediatype: 'document',
           media: opts.mediaUrl,
@@ -105,7 +105,7 @@ export class WhatsappService {
           caption: opts.mediaCaption || opts.text.slice(0, 200),
         });
       } else {
-        res = await this.zapi.sendText({ phone: normalized, message: opts.text });
+        res = await this.meta.sendText({ phone: normalized, message: opts.text });
       }
 
       if (res.error) {
@@ -125,7 +125,7 @@ export class WhatsappService {
   }
 
   async getInstanceStatus() {
-    return this.zapi.getInstanceState();
+    return this.meta.getInstanceState();
   }
 
   /**
@@ -133,7 +133,7 @@ export class WhatsappService {
    * Se a instância já está `open`, retorna `{ connected: true }` sem base64.
    */
   async getInstanceQR() {
-    return this.zapi.getQr();
+    return this.meta.getQr();
   }
 
   /**
@@ -141,7 +141,7 @@ export class WhatsappService {
    * `getInstanceQR()` retorna um novo QR para re-parear.
    */
   async logoutInstance() {
-    return this.zapi.logoutInstance();
+    return this.meta.logoutInstance();
   }
 
   findAll(opts: Parameters<WhatsappRepository['findAll']>[0] = {}) {
@@ -157,7 +157,7 @@ export class WhatsappService {
   }
 
   /**
-   * Atualiza status a partir de um webhook da Z-API. Procura por providerMessageId.
+   * Atualiza status a partir de um webhook da Meta. Procura por providerMessageId.
    */
   async updateFromWebhook(providerMessageId: string, status: WhatsappMessageStatus, errorMessage?: string): Promise<WhatsappMessage | null> {
     const list = await this.repo.findAll({ limit: 200 });

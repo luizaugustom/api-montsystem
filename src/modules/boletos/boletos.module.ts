@@ -5,7 +5,6 @@ import { BoletosRepository } from './boletos.repository';
 import { BoletosService } from './boletos.service';
 import { BoletosController } from './boletos.controller';
 import { BoletoListener } from './listeners/boleto.listener';
-import { UnimakeService } from '../../shared/services/unimake.service';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { AuthModule } from '../auth/auth.module';
 import { CustomersModule } from '../customers/customers.module';
@@ -33,8 +32,8 @@ import { SalesModule } from '../sales/sales.module';
     // Não registrar Sale aqui — já vem via SalesModule.
     forwardRef(() => SalesModule),
   ],
-  providers: [BoletosRepository, BoletosService, UnimakeService, ResendService, EmailService, BoletoListener],
+  providers: [BoletosRepository, BoletosService, ResendService, EmailService, BoletoListener],
   controllers: [BoletosController],
-  exports: [BoletosService, BoletosRepository, UnimakeService, TypeOrmModule],
+  exports: [BoletosService, BoletosRepository, TypeOrmModule],
 })
 export class BoletosModule {}

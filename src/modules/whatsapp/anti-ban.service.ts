@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, MoreThanOrEqual } from 'typeorm';
-import { ZapiService } from '../../shared/services/zapi.service';
+import { MetaWhatsappService } from '../../shared/services/meta-whatsapp.service';
 import { WhatsappMessage, WhatsappMessageStatus } from './entities/whatsapp-message.entity';
 import {
   BULK_DELAY_MIN_MS,
@@ -35,14 +35,14 @@ export class AntiBanService {
   constructor(
     @InjectRepository(WhatsappMessage)
     private repo: Repository<WhatsappMessage>,
-    private zapi: ZapiService,
+    private meta: MetaWhatsappService,
   ) {}
 
   /** Camada 1 — chama Z-API para confirmar que o número tem WhatsApp.
    *  Z-API não expõe esse endpoint; retorna skipped silenciosamente. */
   async validateNumbers(phones: string[]): Promise<{ valid: string[]; invalid: string[]; skipped: boolean }> {
     if (!BULK_VALIDATE_NUMBERS) return { valid: phones, invalid: [], skipped: true };
-    return this.zapi.checkWhatsappNumbers(phones);
+    return this.meta.checkWhatsappNumbers(phones);
   }
 
   /** Camada 2. */
