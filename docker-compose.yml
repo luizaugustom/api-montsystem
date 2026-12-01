@@ -26,16 +26,18 @@ services:
         condition: service_started
     env_file:
       - .env
+    # Banco: em producao vem do .env (DATABASE_HOST do DATABASEMONT). Sem essas
+    # variaveis, cai no container `db` local (desenvolvimento).
     environment:
-      DATABASE_HOST: db
-      DATABASE_PORT: 5432
-      DATABASE_USER: ${POSTGRES_USER:-postgres}
-      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      DATABASE_NAME: ${POSTGRES_DB:-montsystem}
+      DATABASE_HOST: ${DATABASE_HOST:-db}
+      DATABASE_PORT: ${DATABASE_PORT:-5432}
+      DATABASE_USER: ${DATABASE_USER:-${POSTGRES_USER:-postgres}}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-${POSTGRES_PASSWORD:-postgres}}
+      DATABASE_NAME: ${DATABASE_NAME:-${POSTGRES_DB:-montsystem}}
     ports:
       - '3000:3000'
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:3000/api/ || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:3000/health || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -45,7 +47,7 @@ services:
     ports:
       - '4000:4000'
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:4000/events || exit 1" ]
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:4000/', () => process.exit(0)).on('error', () => process.exit(1))\""]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -58,16 +60,16 @@ services:
     volumes:
       - db_backups:/backups
     entrypoint: ["/bin/sh", "-c"]
-    command: |
-      apk add --no-cache postgresql-client bash curl && \
-      export PGPASSWORD=${POSTGRES_PASSWORD:-postgres} && \
-      while true; do \
-        TIMESTAMP=$(date +%Y%m%d%H%M); \
-        pg_dump -h db -U ${POSTGRES_USER:-postgres} -F c -d ${POSTGRES_DB:-montsystem} -f /backups/montsystem-${TIMESTAMP}.dump || true; \
-        # remove backups older than 7 days
-        find /backups -type f -mtime +7 -name '*.dump' -delete || true; \
-        sleep 10800; \
-      done
+    command:
+      - |
+        apk add --no-cache postgresql-client bash curl &&
+        export PGPASSWORD=${POSTGRES_PASSWORD:-postgres} &&
+        while true; do
+          TIMESTAMP=$$(date +%Y%m%d%H%M);
+          pg_dump -h db -U ${POSTGRES_USER:-postgres} -F c -d ${POSTGRES_DB:-montsystem} -f /backups/montsystem-$${TIMESTAMP}.dump || true;
+          find /backups -type f -mtime +7 -name '*.dump' -delete || true;
+          sleep 10800;
+        done
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
