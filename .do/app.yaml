@@ -5,8 +5,8 @@
 #   doctl apps create --spec .do/app.yaml
 # ou cole no App Platform → Create App → App Spec.
 #
-# Banco: crie um Managed Postgres separado e preencha DATABASE_* abaixo
-# (Connection details no painel do cluster, host privado preferível se VPC).
+# Banco: Managed Postgres — preferência DATABASE_URL (connection string do painel).
+# Fallback: vars soltas DATABASE_HOST/PORT/USER/PASSWORD/NAME.
 
 name: montsystem-api
 region: nyc
@@ -34,22 +34,11 @@ services:
         value: production
       - key: PORT
         value: "3000"
-      - key: DATABASE_SSL
-        value: "true"
       - key: TYPEORM_SYNC
         value: "false"
-      - key: DATABASE_HOST
-        scope: RUN_TIME
-        type: SECRET
-      - key: DATABASE_PORT
-        value: "25060"
-      - key: DATABASE_USER
-        scope: RUN_TIME
-        type: SECRET
-      - key: DATABASE_PASSWORD
-        scope: RUN_TIME
-        type: SECRET
-      - key: DATABASE_NAME
+      # Cole a URI do Managed Postgres (Connection parameters → Connection string)
+      # Ex.: postgresql://doadmin:SENHA@…ondigitalocean.com:25060/montsystem?sslmode=require
+      - key: DATABASE_URL
         scope: RUN_TIME
         type: SECRET
       - key: JWT_SECRET

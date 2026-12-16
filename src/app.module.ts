@@ -22,30 +22,23 @@ import { ContactsModule } from './modules/contacts/contacts.module';
 import { WhatsappTemplatesModule } from './modules/whatsapp-templates/whatsapp-templates.module';
 import { HealthModule } from './modules/health/health.module';
 import { BillingNotificationsModule } from './modules/billing-notifications/billing-notifications.module';
-
-const useSsl =
-  process.env.DATABASE_SSL === 'true' || process.env.NODE_ENV === 'production';
+import { buildPostgresOptions } from './shared/database/postgres-options';
 
 @Module({
   imports: [
     EventEmitterModule.forRoot(),
     ScheduleModule.forRoot(),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 10 }]),
-    TypeOrmModule.forRoot({
-      type: 'postgres',
-      host: process.env.DATABASE_HOST || 'db',
-      port: Number(process.env.DATABASE_PORT || 5432),
-      username: process.env.DATABASE_USER || process.env.POSTGRES_USER || 'postgres',
-      password: process.env.DATABASE_PASSWORD || process.env.POSTGRES_PASSWORD || 'postgres',
-      database: process.env.DATABASE_NAME || process.env.POSTGRES_DB || 'montsystem',
-      entities: [__dirname + '/**/*.entity{.ts,.js}'],
-      migrations: [__dirname + '/migrations/*{.ts,.js}'],
-      synchronize: process.env.TYPEORM_SYNC === 'true',
-      ssl: useSsl ? { rejectUnauthorized: false } : false,
-      extra: {
-        connectionTimeoutMillis: Number(process.env.DATABASE_CONNECT_TIMEOUT_MS || 15000),
-      },
-    }),
+    TypeOrmModule.forRoot(
+      buildPostgresOptions(
+        {
+          entities: [__dirname + '/**/*.entity{.ts,.js}'],
+          migrations: [__dirname + '/migrations/*{.ts,.js}'],
+          synchronize: process.env.TYPEORM_SYNC === 'true',
+        },
+        { host: 'db' },
+      ),
+    ),
     HealthModule,
     AuthModule,
     UsersModule,

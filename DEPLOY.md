@@ -23,7 +23,14 @@ Checklist para subir **sem** provisionar automaticamente: você cria os recursos
 4. Em **Trusted Sources**, permita o App Platform (ou a VPC) acessar o banco.
 5. Confirme que a extensão `uuid-ossp` pode ser criada (a migration inicial executa `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`).
 
-Mapeamento de envs da API:
+Mapeamento de envs da API (preferência: connection string):
+
+| Env | Valor |
+|-----|--------|
+| `DATABASE_URL` | connection string do painel DO (ex. `postgresql://doadmin:…@…:25060/montsystem?sslmode=require`) |
+| `TYPEORM_SYNC` | `false` |
+
+Alternativa (vars soltas, se não usar `DATABASE_URL`):
 
 | Env | Valor |
 |-----|--------|
@@ -33,7 +40,6 @@ Mapeamento de envs da API:
 | `DATABASE_PASSWORD` | senha |
 | `DATABASE_NAME` | nome do DB |
 | `DATABASE_SSL` | `true` |
-| `TYPEORM_SYNC` | `false` |
 
 No boot do container a API roda **migrations** e depois sobe o Nest (`Dockerfile` CMD).
 
