@@ -434,6 +434,7 @@ export class InvoicesService {
       descricaoDetalhada?: string;
       aliquotaIss?: number;
       issRetido?: boolean;
+      dataPrestacao?: string;
     } = {};
     try {
       const parsed = invoice.sefazResponse ? JSON.parse(invoice.sefazResponse) : null;
@@ -450,11 +451,22 @@ export class InvoicesService {
           : Number(nfseCad.iss_aliquota_padrao)
         : NFSE_SP_DEFAULTS.issAliquotaPercent;
     const aliquota = Number(draft.aliquotaIss ?? aliquotaPadrao);
-    const codigoMunicipal =
+    // "001" é placeholder inválido no cadastro NFEMont — ignora e usa default MONT (02675).
+    const codigoCadastro = String(
+      nfseCad.codigo_servico_municipal || nfseCad.codigo_tributario_municipio || '',
+    ).replace(/\D/g, '');
+    const codigoMunicipal = String(
       draft.codigoServico ||
-      nfseCad.codigo_servico_municipal ||
-      nfseCad.codigo_tributario_municipio ||
-      NFSE_SP_DEFAULTS.codigoTributacaoMunicipal;
+        (codigoCadastro && codigoCadastro !== '001' ? codigoCadastro : '') ||
+        NFSE_SP_DEFAULTS.codigoTributacaoMunicipal,
+    ).replace(/\D/g, '').padStart(5, '0');
+    const dataEmissao =
+      (draft.dataPrestacao && /^\d{4}-\d{2}-\d{2}$/.test(draft.dataPrestacao)
+        ? draft.dataPrestacao
+        : null) ||
+      (invoice.issueDate
+        ? String(invoice.issueDate).slice(0, 10)
+        : new Date().toISOString().slice(0, 10));
     // Discriminação = texto-base fixo + descrição do produto no cadastro do cliente
     const descricaoCliente = String(
       (customer as any).productDescription ||
@@ -470,7 +482,7 @@ export class InvoicesService {
     const descricaoServico = `${NFSE_SP_DEFAULTS.discriminacaoBase}\n${descricaoCliente}`;
 
     const focusPayload = {
-      data_emissao: new Date().toISOString().slice(0, 10),
+      data_emissao: dataEmissao,
       prestador: {
         cnpj: String(emitente.cnpj).replace(/\D/g, ''),
         inscricao_municipal: emitente.inscricao_municipal,
