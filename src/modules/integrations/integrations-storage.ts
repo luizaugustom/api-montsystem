@@ -134,15 +134,39 @@ function mergeAll(
   };
 }
 
+/**
+ * Merge defaults (env) + persistido (Postgres).
+ * String vazia no banco NÃO sobrescreve default preenchido via env —
+ * evita o caso do 1º boot gravar verifyToken="" e bloquear META_WA_VERIFY_TOKEN depois.
+ */
+function mergePreferFilled<T extends Record<string, any>>(
+  defaults: T,
+  persisted: Partial<T> | undefined | null,
+): T {
+  const out: T = { ...defaults };
+  if (!persisted) return out;
+  for (const key of Object.keys(persisted) as (keyof T)[]) {
+    const value = persisted[key];
+    if (value === undefined || value === null) continue;
+    if (
+      typeof value === 'string' &&
+      value.trim() === '' &&
+      typeof defaults[key] === 'string' &&
+      String(defaults[key]).trim() !== ''
+    ) {
+      continue;
+    }
+    out[key] = value as T[keyof T];
+  }
+  return out;
+}
+
 function withDefaults(persisted: Partial<IntegrationsData> | null | undefined): IntegrationsData {
   return {
-    'banco-inter': { ...DEFAULTS['banco-inter'], ...(persisted?.['banco-inter'] || {}) },
-    'focus-nfe': { ...DEFAULTS['focus-nfe'], ...(persisted?.['focus-nfe'] || {}) },
-    resend: { ...DEFAULTS.resend, ...(persisted?.resend || {}) },
-    'meta-whatsapp': {
-      ...DEFAULTS['meta-whatsapp'],
-      ...(persisted?.['meta-whatsapp'] || {}),
-    },
+    'banco-inter': mergePreferFilled(DEFAULTS['banco-inter'], persisted?.['banco-inter']),
+    'focus-nfe': mergePreferFilled(DEFAULTS['focus-nfe'], persisted?.['focus-nfe']),
+    resend: mergePreferFilled(DEFAULTS.resend, persisted?.resend),
+    'meta-whatsapp': mergePreferFilled(DEFAULTS['meta-whatsapp'], persisted?.['meta-whatsapp']),
   };
 }
 
