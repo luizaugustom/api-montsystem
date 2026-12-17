@@ -451,15 +451,17 @@ export class InvoicesService {
           : Number(nfseCad.iss_aliquota_padrao)
         : NFSE_SP_DEFAULTS.issAliquotaPercent;
     const aliquota = Number(draft.aliquotaIss ?? aliquotaPadrao);
-    // "001" é placeholder inválido no cadastro NFEMont — ignora e usa default MONT (02675).
+    // Placeholders/códigos fora do CCM da MONT — usa default 06298.
+    const invalidos = new Set(['', '001', '1', '00001', '02675', '2675']);
     const codigoCadastro = String(
       nfseCad.codigo_servico_municipal || nfseCad.codigo_tributario_municipio || '',
     ).replace(/\D/g, '');
-    const codigoMunicipal = String(
-      draft.codigoServico ||
-        (codigoCadastro && codigoCadastro !== '001' ? codigoCadastro : '') ||
-        NFSE_SP_DEFAULTS.codigoTributacaoMunicipal,
-    ).replace(/\D/g, '').padStart(5, '0');
+    const codigoDraft = String(draft.codigoServico || '').replace(/\D/g, '');
+    const codigoMunicipal = (
+      (!invalidos.has(codigoDraft) ? codigoDraft : '') ||
+      (!invalidos.has(codigoCadastro) ? codigoCadastro : '') ||
+      NFSE_SP_DEFAULTS.codigoTributacaoMunicipal
+    ).padStart(5, '0');
     const dataEmissao =
       (draft.dataPrestacao && /^\d{4}-\d{2}-\d{2}$/.test(draft.dataPrestacao)
         ? draft.dataPrestacao

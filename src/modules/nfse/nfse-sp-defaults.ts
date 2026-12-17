@@ -13,7 +13,7 @@ export const NFSE_SP_DEFAULTS = {
   /** Código de Tributação Nacional (cTribNac) — suporte técnico em informática */
   codigoTributacaoNacional: '010701',
   /** Código de serviço municipal Paulistana (5 dígitos — Pref. SP) */
-  codigoTributacaoMunicipal: '02675',
+  codigoTributacaoMunicipal: '06298',
   /** NBS */
   nbs: '115013000',
   /** Alíquota ISS aproximada da nota modelo (~2%) */
