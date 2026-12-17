@@ -7,6 +7,9 @@ export const NFSE_SP_DEFAULTS = {
   municipioIbge: '3550308',
   municipio: 'São Paulo',
   uf: 'SP',
+  /** CNAE principal — Consultoria em TI (Dispensada *) */
+  cnae: '6204000',
+  cnaeLabel: '62.04-0-00 - Consultoria em tecnologia da informação',
   /** Código de Tributação Nacional (cTribNac) — suporte técnico em informática */
   codigoTributacaoNacional: '010701',
   /** Código de Tributação Municipal */
