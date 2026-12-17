@@ -15,6 +15,8 @@ export enum BillingNotificationKind {
   BOLETO_PRE_EMITTED = 'BOLETO_PRE_EMITTED',
   /** Aviso enviado no dia do vencimento do boleto. */
   DUE_DATE = 'DUE_DATE',
+  /** Lembrete 3 dias após o vencimento (evitar bloqueios). */
+  OVERDUE_3_DAYS = 'OVERDUE_3_DAYS',
   /** Aviso enviado 5 dias após o vencimento (tom de desativação). */
   OVERDUE_5_DAYS = 'OVERDUE_5_DAYS',
   /** NFSe autorizada enviada por email ao cliente. */

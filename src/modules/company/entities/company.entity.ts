@@ -29,6 +29,17 @@ export class Company {
     name: string;
     fantasy?: string;
     crt: number;
+    /** Alíquota ISS padrão em % (ex.: 5) ou fração (0.05). */
+    issAliquota?: number;
+    /** Item da lista LC 116 (ex.: 1.05). */
+    itemListaServico?: string;
+    /** Código de serviço municipal Pref. SP (4–5 dígitos). */
+    codigoServicoMunicipal?: string;
+    codigoTributarioMunicipio?: string;
+    /** NBS + IBS (layout Paulistana v2 / Reforma 2026) — espelhados no NFEMont. */
+    nbs?: string;
+    ibsCIndOp?: string;
+    ibsCClassTrib?: string;
     address: {
       street: string;
       number: string;

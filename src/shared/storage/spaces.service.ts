@@ -104,6 +104,35 @@ export class SpacesService {
     return urls;
   }
 
+  /** Upload de um Buffer (ex.: PDF de boleto) → URL pública. */
+  async uploadBuffer(
+    buffer: Buffer,
+    filename: string,
+    contentType: string,
+    subfolder: string = 'boletos',
+  ): Promise<string | null> {
+    if (!this.client || !buffer?.length) return null;
+    const safeName = this.slugify(filename);
+    const key = `${this.keyPrefix}/${subfolder}/${randomUUID()}-${safeName}`;
+    try {
+      const upload = new Upload({
+        client: this.client,
+        params: {
+          Bucket: this.bucket,
+          Key: key,
+          Body: buffer,
+          ContentType: contentType || 'application/octet-stream',
+          ACL: 'public-read',
+        },
+      });
+      await upload.done();
+      return this.publicUrlFor(key);
+    } catch (err: any) {
+      this.logger.error(`Falha ao subir buffer ${filename} para Spaces: ${err?.message ?? err}`);
+      return null;
+    }
+  }
+
   /**
    * Constrói a URL pública para uma key completa (incluindo o keyPrefix).
    */

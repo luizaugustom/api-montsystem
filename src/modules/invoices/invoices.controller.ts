@@ -43,8 +43,11 @@ const CreateInvoiceSchema = z.object({
     codigoServico: z.string().optional(),
     descricaoDetalhada: z.string().optional(),
     aliquotaIss: z.number().optional(),
+    issAliquota: z.number().optional(),
     issRetido: z.boolean().optional(),
+    issRetencao: z.boolean().optional(),
     dataPrestacao: z.string().optional(),
+    valores: z.any().optional(),
     prestador: z.any().optional(),
   }).optional(),
 });

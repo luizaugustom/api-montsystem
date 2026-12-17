@@ -8,6 +8,7 @@ import { IntegrationsStorage } from '../../integrations/integrations-storage';
 import { renderBoletoDisponivel } from '../../../shared/templates/email/email-templates';
 import { BillingNotificationsRepository } from '../../billing-notifications/billing-notifications.repository';
 import { BillingNotificationKind } from '../../billing-notifications/entities/billing-notification.entity';
+import { ChargePaymentMethod } from '../../customers/enums/charge-payment-method';
 
 @Injectable()
 export class BoletoListener {
@@ -28,34 +29,58 @@ export class BoletoListener {
       return;
     }
 
+    const isPix = boleto.paymentMethod === ChargePaymentMethod.PIX;
     const competencia = monthlyCharge?.competencia
       ? dayjs(monthlyCharge.competencia).format('MM/YYYY')
       : dayjs(boleto.vencimento).format('MM/YYYY');
 
+    const valorFmt = boleto.valor.toFixed(2).replace('.', ',');
     const variables = {
       cliente_nome: customer.name,
       competencia,
-      valor: boleto.valor.toFixed(2).replace('.', ','),
+      valor: valorFmt,
       vencimento: dayjs(boleto.vencimento).format('DD/MM/YYYY'),
       linha_digitavel: boleto.linhaDigitavel || '(enviada por email)',
+      pix_copia_cola: boleto.linhaDigitavel || '',
     };
 
     let whatsappSent = false;
     let emailSent = false;
     let lastError: string | undefined;
 
-    // WhatsApp
+    // WhatsApp — PIX: texto com copia-e-cola | Boleto: texto + PDF público
     if (customer.phone) {
       try {
-        await this.whatsapp.sendTemplate({
-          phone: customer.phone,
-          templateKey: 'boleto_disponivel',
-          variables,
-          customerId: customer.id,
-          monthlyChargeId: monthlyCharge?.id,
-          mediaUrl: boleto.urlPdf,
-          mediaCaption: `Boleto ${competencia} - R$ ${variables.valor}`,
-        });
+        if (isPix) {
+          await this.whatsapp.sendTemplate({
+            phone: customer.phone,
+            templateKey: 'cobranca_pix_disponivel',
+            variables,
+            customerId: customer.id,
+            monthlyChargeId: monthlyCharge?.id,
+          });
+          const pixCode = (boleto.linhaDigitavel || '').trim();
+          if (pixCode) {
+            await this.whatsapp.sendText({
+              phone: customer.phone,
+              text: pixCode,
+              customerId: customer.id,
+              monthlyChargeId: monthlyCharge?.id,
+            });
+          }
+        } else {
+          const publicPdf =
+            boleto.urlPdf && /^https?:\/\//i.test(boleto.urlPdf) ? boleto.urlPdf : undefined;
+          await this.whatsapp.sendTemplate({
+            phone: customer.phone,
+            templateKey: 'boleto_disponivel',
+            variables,
+            customerId: customer.id,
+            monthlyChargeId: monthlyCharge?.id,
+            mediaUrl: publicPdf,
+            mediaCaption: `Boleto ${competencia} — R$ ${valorFmt}`,
+          });
+        }
         whatsappSent = true;
       } catch (e: any) {
         lastError = `whatsapp: ${e?.message}`;
@@ -66,13 +91,17 @@ export class BoletoListener {
     // Email
     if (customer.email) {
       try {
+        const subject = isPix
+          ? `PIX disponível - ${competencia} - Mont System`
+          : `Boleto disponível - ${competencia} - Mont System`;
         await this.email.sendCustom({
           to: customer.email,
-          subject: `Boleto disponível - ${competencia} - Mont System`,
+          subject,
           html: renderBoletoDisponivel(boleto, customer, competencia),
-          attachments: boleto.localPdfPath
-            ? [{ filename: `boleto-${boleto.nossoNumero}.pdf`, path: boleto.localPdfPath }]
-            : [],
+          attachments:
+            !isPix && boleto.localPdfPath
+              ? [{ filename: `boleto-${boleto.nossoNumero}.pdf`, path: boleto.localPdfPath }]
+              : [],
         });
         emailSent = true;
       } catch (e: any) {

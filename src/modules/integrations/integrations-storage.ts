@@ -68,11 +68,16 @@ const DEFAULTS: IntegrationsData = {
     webhookSecret: process.env.INTER_WEBHOOK_SECRET || '',
   },
   'focus-nfe': {
-    baseUrl: process.env.FOCUS_NFE_BASE_URL || 'https://api.focusnfe.com.br',
-    token: process.env.FOCUS_NFE_TOKEN || '',
+    // Padrão: NFEMont (API Focus-compatível). Override com FOCUS_NFE_BASE_URL se necessário.
+    baseUrl:
+      process.env.FOCUS_NFE_BASE_URL ||
+      process.env.NFEMONT_URL ||
+      'https://nfeapi.montsoftwares.com',
+    token: process.env.FOCUS_NFE_TOKEN || process.env.NFEMONT_TOKEN || '',
     ambiente: (process.env.FOCUS_NFE_AMBIENTE as 'homologacao' | 'producao') || 'homologacao',
     refPadrao: process.env.FOCUS_NFE_REF_PADRAO || 'montsystem',
-    automaticoNoPagamento: (process.env.FOCUS_NFE_AUTOMATICO_NO_PAGAMENTO || 'true') === 'true',
+    // Sempre ligada — emissão de NFS-e após pagamento não é opcional.
+    automaticoNoPagamento: true,
   },
   resend: {
     apiKey: process.env.RESEND_API_KEY || '',

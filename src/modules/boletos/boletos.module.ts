@@ -16,6 +16,8 @@ import { MonthlyChargesModule } from '../monthly-charges/monthly-charges.module'
 import { NFeModule } from '../nfe/nfe.module';
 import { BillingNotificationsModule } from '../billing-notifications/billing-notifications.module';
 import { SalesModule } from '../sales/sales.module';
+import { SpacesModule } from '../../shared/storage/spaces.module';
+import { BoletosCron } from './boletos.cron';
 
 @Module({
   imports: [
@@ -26,13 +28,21 @@ import { SalesModule } from '../sales/sales.module';
     WhatsappModule,
     NFeModule,
     BillingNotificationsModule,
+    SpacesModule,
     forwardRef(() => MonthlyChargesModule),
     // forwardRef: BoletosService injeta SalesRepository (issue({ saleId })).
     // SalesController injeta BoletosService (POST /sales/:id/issue-boleto).
     // Não registrar Sale aqui — já vem via SalesModule.
     forwardRef(() => SalesModule),
   ],
-  providers: [BoletosRepository, BoletosService, ResendService, EmailService, BoletoListener],
+  providers: [
+    BoletosRepository,
+    BoletosService,
+    ResendService,
+    EmailService,
+    BoletoListener,
+    BoletosCron,
+  ],
   controllers: [BoletosController],
   exports: [BoletosService, BoletosRepository, TypeOrmModule],
 })

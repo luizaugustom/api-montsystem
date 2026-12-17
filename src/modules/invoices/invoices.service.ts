@@ -16,6 +16,7 @@ import { NFeData } from '../nfe/interfaces/nfe.interface';
 import { CustomersService } from '../customers/customers.service';
 import { CompanyService } from '../company/company.service';
 import { buildCustomerAddress } from '../customers/customer-address';
+import { NFSE_SP_DEFAULTS } from '../nfse/nfse-sp-defaults';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { InvoiceItem } from './entities/invoice_item.entity';
@@ -45,7 +46,10 @@ interface CreateInvoiceData {
     codigoServico?: string;
     descricaoDetalhada?: string;
     aliquotaIss?: number;
+    /** Alias enviado pelo front legado. */
+    issAliquota?: number;
     issRetido?: boolean;
+    issRetencao?: boolean;
     dataPrestacao?: string;
   };
 }
@@ -173,6 +177,18 @@ export class InvoicesService {
       monthlyChargeId: data.monthlyChargeId,
       status: InvoiceStatus.DRAFT,
       items: itemsEntities as any,
+      // Rascunho fiscal NFSe (lido em sendNfse). Evita migration só para isso.
+      sefazResponse: data.nfse
+        ? JSON.stringify({
+            _nfseDraft: {
+              codigoServico: data.nfse.codigoServico,
+              descricaoDetalhada: data.nfse.descricaoDetalhada,
+              aliquotaIss: data.nfse.aliquotaIss ?? data.nfse.issAliquota,
+              issRetido: data.nfse.issRetido ?? data.nfse.issRetencao,
+              dataPrestacao: data.nfse.dataPrestacao,
+            },
+          })
+        : undefined,
     };
 
   const created = await this.repo.create(invoiceData);
@@ -396,12 +412,51 @@ export class InvoicesService {
     // Atualiza status
     await this.updateStatus(id, InvoiceStatus.PENDING);
 
+    // Defaults fiscais: rascunho da invoice → cadastro da empresa → fallbacks SP
+    let draft: {
+      codigoServico?: string;
+      descricaoDetalhada?: string;
+      aliquotaIss?: number;
+      issRetido?: boolean;
+    } = {};
+    try {
+      const parsed = invoice.sefazResponse ? JSON.parse(invoice.sefazResponse) : null;
+      if (parsed?._nfseDraft) draft = parsed._nfseDraft;
+    } catch {
+      /* ignore */
+    }
+
+    const co = company.company as any;
+    // Fixos da DANFSe modelo — só cliente/valor/descrição mudam por emissão.
+    const aliquota = Number(
+      draft.aliquotaIss ?? co.issAliquota ?? NFSE_SP_DEFAULTS.issAliquotaPercent,
+    );
+    const codigoMunicipal =
+      draft.codigoServico ||
+      co.codigoServicoMunicipal ||
+      co.codigoTributarioMunicipio ||
+      NFSE_SP_DEFAULTS.codigoTributacaoMunicipal;
+    // Discriminação = texto-base fixo + descrição do produto no cadastro do cliente
+    const descricaoCliente = String(
+      (customer as any).productDescription ||
+        draft.descricaoDetalhada ||
+        invoice.description ||
+        '',
+    ).trim();
+    if (!descricaoCliente) {
+      throw new BadRequestException(
+        'Cliente sem "Descrição do produto". Preencha no cadastro do cliente antes de emitir a NFS-e.',
+      );
+    }
+    const descricaoServico = `${NFSE_SP_DEFAULTS.discriminacaoBase}\n${descricaoCliente}`;
+
     const focusPayload = {
       data_emissao: new Date().toISOString().slice(0, 10),
       prestador: {
         cnpj: company.company.cnpj.replace(/\D/g, ''),
         inscricao_municipal: company.company.im,
-        codigo_municipio: company.company.address?.cityCode || '3550308',
+        codigo_municipio:
+          company.company.address?.cityCode || NFSE_SP_DEFAULTS.municipioIbge,
       },
       tomador: {
         cpf_cnpj: (customer.cpfOrCnpj || '').replace(/\D/g, ''),
@@ -420,10 +475,17 @@ export class InvoicesService {
       },
       servico: {
         valor_servicos: invoice.totalValue,
-        descricao: invoice.description,
-        aliquota: 5, // padrão 5%; pode ser configurado por empresa futuramente
-        iss_retido: false,
-        item_lista_servico: '1.05', // default
+        descricao: descricaoServico,
+        aliquota,
+        iss_retido: draft.issRetido ?? NFSE_SP_DEFAULTS.issRetido,
+        item_lista_servico:
+          co.itemListaServico || NFSE_SP_DEFAULTS.codigoTributacaoNacional,
+        codigo_tributacao_nacional: NFSE_SP_DEFAULTS.codigoTributacaoNacional,
+        codigo_tributario_municipio: codigoMunicipal,
+        codigo_servico: codigoMunicipal,
+        nbs: co.nbs || NFSE_SP_DEFAULTS.nbs,
+        ibs_c_ind_op: co.ibsCIndOp || NFSE_SP_DEFAULTS.ibsCIndOp,
+        ibs_c_class_trib: co.ibsCClassTrib || NFSE_SP_DEFAULTS.ibsCClassTrib,
       },
       outras_informacoes: 'Emitido pelo sistema Mont System',
     } as any;
@@ -450,6 +512,11 @@ export class InvoicesService {
 
     const refreshed = await this.findOne(id);
     return { invoice: refreshed, nfseId: record.id };
+  }
+
+  /** Carrega registro NFSe pelo id numérico (pós-emissão). */
+  async getNfseRecordById(nfseId: number): Promise<any | null> {
+    return this.focusNfeService.findById(nfseId);
   }
 
   /**
@@ -601,6 +668,7 @@ export class InvoicesService {
 
     const today = new Date().toISOString().slice(0, 10);
     const nextNumber = await this.generateNextNumber('1');
+    const customer = await this.customersService.findOne(sale.clientId);
 
     const invoice = await this.create({
       number: nextNumber,
@@ -608,7 +676,7 @@ export class InvoicesService {
       type: InvoiceType.NFSE,
       issueDate: today,
       totalValue: totalReais,
-      description: sale.productDescription || 'Venda',
+      description: customer?.productDescription || sale.productDescription || 'Venda',
       saleId: sale.id,
       customerId: sale.clientId,
     });
@@ -658,7 +726,8 @@ export class InvoicesService {
       type: InvoiceType.NFSE,
       issueDate: today,
       totalValue: totalReais,
-      description: `Mensalidade ${competenciaStr}`,
+      description:
+        charge.customer?.productDescription || `Mensalidade ${competenciaStr}`,
       monthlyChargeId: charge.id,
       saleId: charge.saleId, // já é o UUID da venda se houver
       customerId: charge.customerId,

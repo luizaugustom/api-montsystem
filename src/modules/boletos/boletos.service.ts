@@ -12,6 +12,7 @@ import { MonthlyChargesRepository } from '../monthly-charges/monthly-charges.rep
 import { SalesRepository } from '../sales/sales.repository';
 import { Sale } from '../sales/entities/sale.entity';
 import { ChargePaymentMethod } from '../customers/enums/charge-payment-method';
+import { SpacesService } from '../../shared/storage/spaces.service';
 import dayjs from 'dayjs';
 
 /**
@@ -33,6 +34,7 @@ export class BoletosService {
     private interPix: InterPixService,
     private interBoleto: InterBoletoService,
     private events: EventEmitter2,
+    private spaces: SpacesService,
   ) {}
 
   /**
@@ -355,7 +357,21 @@ export class BoletosService {
     const filePath = path.join(dir, `${boleto.id}.pdf`);
     fs.writeFileSync(filePath, buf);
     boleto.localPdfPath = filePath;
+    // URL relativa autenticada (API). Meta WhatsApp exige HTTPS público.
     boleto.urlPdf = `/api/boletos/${boleto.id}/pdf`;
+    try {
+      const publicUrl = await this.spaces.uploadBuffer(
+        buf,
+        `boleto-${boleto.nossoNumero || boleto.id}.pdf`,
+        'application/pdf',
+        'boletos',
+      );
+      if (publicUrl) {
+        boleto.urlPdf = publicUrl;
+      }
+    } catch (e: any) {
+      this.logger.warn(`Upload público do PDF ${boleto.id} falhou: ${e?.message || e}`);
+    }
     await this.repo.save(boleto);
   }
 

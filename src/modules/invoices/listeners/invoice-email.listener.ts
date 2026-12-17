@@ -15,6 +15,11 @@ export class InvoiceEmailListener {
       return;
     }
 
+    // NFS-e de serviço: e-mail tratado pelo NfseEmailListener (assunto + PDF).
+    if ((invoice as any).type === 'nfse' || (invoice as any).monthlyChargeId) {
+      return;
+    }
+
     console.log(`📧 Enviando email para NFe autorizada: ${invoice.number}/${invoice.series}`);
     try {
       const emailSent = await this.emailService.sendInvoiceEmail(invoice);

@@ -97,6 +97,13 @@ export class WhatsappService {
     try {
       let res;
       if (opts.mediaUrl) {
+        // Texto completo primeiro (templates longos), depois o PDF com caption curta.
+        if (opts.text?.trim()) {
+          const textRes = await this.meta.sendText({ phone: normalized, message: opts.text });
+          if (textRes.error) {
+            this.logger.warn(`WhatsApp texto pré-mídia falhou (${normalized}): ${textRes.error}`);
+          }
+        }
         res = await this.meta.sendMedia({
           phone: normalized,
           mediatype: 'document',

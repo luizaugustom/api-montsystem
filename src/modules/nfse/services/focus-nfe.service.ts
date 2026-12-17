@@ -80,7 +80,9 @@ export class FocusNfeService {
   private getClient(): AxiosInstance {
     const cfg = this.getConfig();
     if (!cfg.token) {
-      throw new BadRequestException('Focus NFe não configurado (defina FOCUS_NFE_TOKEN em /integracoes)');
+      throw new BadRequestException(
+        'NFS-e (NFEMont) não configurado — defina o token em /integracoes (aba NFS-e).',
+      );
     }
     const auth = Buffer.from(`${cfg.token}:`).toString('base64');
     const baseURL = cfg.ambiente === 'producao'
@@ -102,7 +104,11 @@ export class FocusNfeService {
    */
   async emitir(payload: FocusNfePayload, opts?: { monthlyChargeId?: string; invoiceId?: string; prestadorCnpj?: string; prestadorIM?: string; prestadorMunicipio?: string }): Promise<NfseEntity> {
     const cfg = this.getConfig();
-    if (!cfg.token) throw new BadRequestException('Focus NFe não configurado');
+    if (!cfg.token) {
+      throw new BadRequestException(
+        'NFS-e (NFEMont) não configurado — defina o token em /integracoes (aba NFS-e).',
+      );
+    }
 
     const ref = payload.ref || `${cfg.refPadrao}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 

@@ -5,13 +5,16 @@
 
 export type WhatsAppTemplateKey =
   | 'boleto_disponivel'
+  | 'cobranca_pix_disponivel'
   | 'boleto_vencido'
   | 'boleto_vencimento_hoje'
+  | 'fatura_vencida_3_dias'
   | 'aviso_desativacao_5_dias'
   | 'pagamento_confirmado'
   | 'nfse_emitida'
   | 'cobranca_avulsa'
-  | 'despesa_vencimento';
+  | 'despesa_vencimento'
+  | 'boas_vindas_mensalidade';
 
 export interface WhatsAppTemplate {
   key: WhatsAppTemplateKey;
@@ -23,17 +26,30 @@ export const WHATSAPP_TEMPLATES: Record<WhatsAppTemplateKey, WhatsAppTemplate> =
   boleto_disponivel: {
     key: 'boleto_disponivel',
     title: 'Boleto disponível',
-    text: `Olá, {{cliente_nome}}! 👋
+    text: `Olá, {{cliente_nome}}! 😊
 
-Segue seu boleto de mensalidade *competência {{competencia}}*:
+Sua cobrança de mensalidade (*{{competencia}}*) já está disponível — com carinho e pontualidade, seguimos juntos nessa parceria. 🤝
 
 💰 Valor: R$ {{valor}}
 📅 Vencimento: {{vencimento}}
-🔢 Linha digitável: {{linha_digitavel}}
+🔢 Linha digitável:
+{{linha_digitavel}}
 
-Você também recebeu o boleto em PDF no seu email.
+📎 O PDF do boleto segue em anexo neste WhatsApp (e também por e-mail, se cadastrado).
 
-Qualquer dúvida, é só chamar!`,
+Qualquer dúvida, estamos à disposição!`,
+  },
+  cobranca_pix_disponivel: {
+    key: 'cobranca_pix_disponivel',
+    title: 'PIX disponível',
+    text: `Olá, {{cliente_nome}}! 😊
+
+Sua cobrança PIX de mensalidade (*{{competencia}}*) já está pronta. Agradecemos a parceria! 🤝
+
+💰 Valor: R$ {{valor}}
+📅 Vencimento: {{vencimento}}
+
+Na próxima mensagem enviamos o *PIX Copia e Cola* — é só colar no app do seu banco. Qualquer dúvida, estamos à disposição!`,
   },
   boleto_vencido: {
     key: 'boleto_vencido',
@@ -53,14 +69,24 @@ Estamos à disposição!`,
   boleto_vencimento_hoje: {
     key: 'boleto_vencimento_hoje',
     title: 'Vencimento hoje',
-    text: `Olá, {{cliente_nome}}. 📅
+    text: `Oii, {{cliente_nome}}! 😊📅
 
-Hoje é o vencimento do seu boleto de mensalidade *{{competencia}}*:
+Passei só pra lembrar que *hoje* é o vencimento da sua fatura. 💙
 
-💰 Valor: R$ {{valor}}
-🔢 Linha digitável: {{linha_digitavel}}
+Se já pagou, desconsidere essa mensagem! 🙌`,
+  },
+  fatura_vencida_3_dias: {
+    key: 'fatura_vencida_3_dias',
+    title: 'Fatura vencida (3 dias)',
+    text: `Oii, {{cliente_nome}}! 😊
 
-Caso ainda não tenha efetuado o pagamento, realize-o hoje para evitar encargos. Em caso de dúvida, estamos à disposição.`,
+Passando pra lembrar que sua fatura *venceu* e ainda não identificamos o pagamento. ⚠️
+
+Pra evitar bloqueios no sistema, peço que regularize o quanto antes. 🙏
+
+Agradecemos de coração pela parceria! 💙🤝
+
+Se já pagou, desconsidere essa mensagem. 🙌`,
   },
   aviso_desativacao_5_dias: {
     key: 'aviso_desativacao_5_dias',
@@ -128,6 +154,20 @@ Caso já tenha efetuado o pagamento, por favor desconsidere.`,
 🏷 Categoria: {{categoria}}
 
 Não deixe passar da data. Qualquer ajuste, atualize no painel de Despesas do Mont System.`,
+  },
+  boas_vindas_mensalidade: {
+    key: 'boas_vindas_mensalidade',
+    title: 'Boas-vindas (cliente com mensalidade)',
+    text: `Olá, {{cliente_nome}}! 👋😊🎉
+
+Seja bem-vindo(a) à *MONT*! 🤝 Agradecemos a parceria e a confiança em nossos sistemas. 😄✨
+
+📄 *Termos de Uso:*
+{{link_termos}}
+
+Ao efetuar o pagamento da *primeira mensalidade*, você declara ter lido e *concordado* com os Termos de Uso.
+
+Qualquer dúvida, estamos à disposição! 😊`,
   },
 };
 

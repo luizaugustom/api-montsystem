@@ -2,6 +2,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import axios from 'axios';
+import * as fs from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
 import dayjs from 'dayjs';
 import { NfseEntity } from '../../nfse/entities/nfse.entity';
 import { MonthlyCharge } from '../../monthly-charges/entities/monthly-charge.entity';
@@ -11,12 +15,8 @@ import { BillingNotificationsRepository } from '../billing-notifications.reposit
 import { BillingNotificationKind } from '../entities/billing-notification.entity';
 
 /**
- * Envia email (apenas email — sem WhatsApp) ao cliente quando uma NFSe é
- * autorizada. Anexa o PDF e o XML quando disponíveis.
- *
- * Idempotente via `billing_notifications` (UNIQUE mensalidade + kind).
- * Usa TypeORM direto para carregar o MonthlyCharge — evita ciclo com
- * MonthlyChargesModule (que importa BillingNotificationsModule).
+ * E-mail ao cliente quando a NFS-e é autorizada após o pagamento.
+ * Assunto amigável + PDF em anexo quando disponível.
  */
 @Injectable()
 export class NfseEmailListener {
@@ -38,7 +38,6 @@ export class NfseEmailListener {
       return;
     }
 
-    // Carrega o cliente se não vier junto
     let charge = monthlyCharge;
     if (!charge.customer) {
       const reloaded = await this.monthlyRepo.findOne({
@@ -59,7 +58,6 @@ export class NfseEmailListener {
 
     const customer = charge.customer;
 
-    // Idempotência
     const existing = await this.notifRepo.findExisting(
       charge.id,
       BillingNotificationKind.NFSE_AUTHORIZED,
@@ -71,22 +69,52 @@ export class NfseEmailListener {
 
     if (!customer.email) {
       this.logger.warn(`Cliente ${customer.name} sem email — NFSe não enviada`);
-      // Não cria notificação — pode ser reenviado depois que o email for cadastrado
       return;
     }
 
-    const competencia = dayjs(charge.competencia).format('MM/YYYY');
+    const attachments: Array<{ filename: string; path?: string; content?: Buffer }> = [];
+    let tempPdf: string | undefined;
+
+    try {
+      if (nfse.urlPdf && /^https?:\/\//i.test(nfse.urlPdf)) {
+        const pdfRes = await axios.get(nfse.urlPdf, {
+          responseType: 'arraybuffer',
+          timeout: 30000,
+          validateStatus: () => true,
+        });
+        if (pdfRes.status >= 200 && pdfRes.status < 300 && pdfRes.data) {
+          tempPdf = path.join(os.tmpdir(), `nfse-${nfse.id}-${Date.now()}.pdf`);
+          await fs.writeFile(tempPdf, Buffer.from(pdfRes.data));
+          attachments.push({
+            filename: `nota-fiscal-${nfse.nfseNumber || nfse.id}.pdf`,
+            path: tempPdf,
+          });
+        }
+      }
+    } catch (e: any) {
+      this.logger.warn(`PDF da NFSe ${nfse.id} indisponível para anexo: ${e?.message}`);
+    }
 
     try {
       await this.email.sendCustom({
         to: customer.email,
-        subject: `NFSe emitida — ${nfse.nfseNumber || `#${nfse.id}`} — ${competencia} — Mont System`,
+        subject: 'A sua nota fiscal chegou 📄',
         html: renderNfseAutorizada(nfse, customer, charge),
+        attachments: attachments.length
+          ? attachments.map((a) => ({ filename: a.filename, path: a.path! }))
+          : undefined,
       });
     } catch (e: any) {
       this.logger.error(`Falha email NFSe ${nfse.id}: ${e?.message}`);
-      // Não cria notificação em caso de erro — próxima autorização reentregará
       return;
+    } finally {
+      if (tempPdf) {
+        try {
+          await fs.unlink(tempPdf);
+        } catch {
+          /* ignore */
+        }
+      }
     }
 
     await this.notifRepo.create({
@@ -94,7 +122,7 @@ export class NfseEmailListener {
       customerId: customer.id,
       kind: BillingNotificationKind.NFSE_AUTHORIZED,
       emailSent: true,
-      whatsappSent: false, // explícito: este listener é email-only
+      whatsappSent: false,
     });
 
     this.logger.log(

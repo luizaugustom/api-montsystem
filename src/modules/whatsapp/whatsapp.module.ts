@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { WhatsappMessage } from './entities/whatsapp-message.entity';
 import { WhatsappRepository } from './whatsapp.repository';
@@ -19,7 +19,7 @@ import { CustomersModule } from '../customers/customers.module';
     IntegrationsModule,
     AuthModule,
     ContactsModule,
-    CustomersModule,
+    forwardRef(() => CustomersModule),
   ],
   providers: [
     WhatsappRepository,

@@ -15,7 +15,7 @@ import {
   renderBoletoVencimentoHoje,
   renderAvisoDesativacao,
 } from '../../shared/templates/email/email-templates';
-import { Boleto } from '../boletos/entities/boleto.entity';
+import { Boleto, BoletoStatus } from '../boletos/entities/boleto.entity';
 import { InvoicesService } from '../invoices/invoices.service';
 import { SalesRepository } from '../sales/sales.repository';
 
@@ -125,14 +125,11 @@ export class MonthlyChargesService {
 
     this.eventos.emit('monthly-charge.paid', { charge, boleto });
 
-    // Auto-emissão de NFSe se configurado
-    const cfg = this.integrations.getOne('focus-nfe');
-    if (cfg.automaticoNoPagamento) {
-      try {
-        await this.issueNfseForCharge(charge.id);
-      } catch (e: any) {
-        this.logger.error(`Falha NFSe automática: ${e?.message}`);
-      }
+    // Auto-emissão de NFS-e sempre ligada após pagamento confirmado
+    try {
+      await this.issueNfseForCharge(charge.id);
+    } catch (e: any) {
+      this.logger.error(`Falha NFSe automática: ${e?.message}`);
     }
 
     // Se a mensalidade pertence a uma venda, verifica se a venda inteira
@@ -181,12 +178,15 @@ export class MonthlyChargesService {
    */
   async issueNfseForCharge(chargeId: string): Promise<any> {
     const result = await this.invoicesService.createFromMonthlyCharge(chargeId);
-    // Mantém compatibilidade com listeners existentes que escutam `nfse.authorized`
-    // recebendo o `MonthlyCharge`. O Invoice tem `monthlyChargeId` que serve de link.
+    // Dispara e-mail ao cliente (NfseEmailListener) com PDF anexado.
     if (result.invoice?.id) {
       const charge = await this.repo.findById(chargeId);
-      if (charge) {
+      const nfse = result.nfseId
+        ? await this.invoicesService.getNfseRecordById(result.nfseId)
+        : null;
+      if (charge && nfse) {
         this.eventos.emit('nfse.authorized', {
+          nfse,
           invoice: result.invoice,
           monthlyCharge: charge,
         });
@@ -254,9 +254,9 @@ export class MonthlyChargesService {
   // ============================================================
 
   /**
-   * Emite boleto automaticamente para mensalidades com vencimento em 5 dias.
-   * O envio de WhatsApp + email é feito pelo BoletoListener existente
-   * (evento `boleto.issued` → template `boleto_disponivel`).
+   * Emite cobrança (PIX ou boleto, conforme `customer.paymentMethod`) para
+   * mensalidades com vencimento em 5 dias. WhatsApp + email: BoletoListener
+   * (`boleto.issued` → `cobranca_pix_disponivel` ou `boleto_disponivel` + PDF).
    */
   async issueBoletosAnticipated(): Promise<{ processed: number; issued: number; skipped: number }> {
     const targetDate = dayjs().add(5, 'day').format('YYYY-MM-DD');
@@ -289,9 +289,8 @@ export class MonthlyChargesService {
   }
 
   /**
-   * Notifica o cliente no dia do vencimento do boleto.
-   * Envia WhatsApp (template `boleto_vencimento_hoje`) + email.
-   * Idempotente via `billing_notifications`.
+   * Lembrete curto no dia do vencimento (10:00), só se ainda não pagou.
+   * WhatsApp (`boleto_vencimento_hoje`) + email. Idempotente via `billing_notifications`.
    */
   async notifyDueDate(): Promise<{ processed: number; notified: number }> {
     const today = dayjs().format('YYYY-MM-DD');
@@ -310,12 +309,12 @@ export class MonthlyChargesService {
         );
         if (existing) continue;
         if (!charge.customer) continue;
+        // Já pago no boleto/PIX — não notifica
+        if (charge.boleto?.status === BoletoStatus.PAID || charge.boleto?.paidAt) continue;
 
         const customer = charge.customer;
         const competencia = dayjs(charge.competencia).format('MM/YYYY');
         const valor = (charge.valorCents / 100).toFixed(2).replace('.', ',');
-        const linhaDigitavel = charge.boleto?.linhaDigitavel || '(enviada por email)';
-        const vencimento = dayjs(charge.vencimento).format('DD/MM/YYYY');
 
         let whatsappSent = false;
         let emailSent = false;
@@ -330,7 +329,6 @@ export class MonthlyChargesService {
                 cliente_nome: customer.name,
                 competencia,
                 valor,
-                linha_digitavel: linhaDigitavel,
               },
               customerId: customer.id,
               monthlyChargeId: charge.id,
@@ -344,7 +342,6 @@ export class MonthlyChargesService {
 
         if (customer.email) {
           try {
-            // Usa o boleto se existir; senão gera HTML simples com os dados da mensalidade
             const boletoFake = {
               valor: charge.valorCents / 100,
               vencimento: charge.vencimento,
@@ -365,7 +362,6 @@ export class MonthlyChargesService {
           }
         }
 
-        // Só registra notificação se pelo menos um canal funcionou
         if (whatsappSent || emailSent) {
           await this.billingNotifRepo.create({
             monthlyChargeId: charge.id,
@@ -384,6 +380,70 @@ export class MonthlyChargesService {
 
     this.logger.log(
       `notifyDueDate: ${charges.length} encontradas, ${notified} notificadas (data ${today})`,
+    );
+    return { processed: charges.length, notified };
+  }
+
+  /**
+   * Lembrete 3 dias após o vencimento (13:00) — fatura vencida, evitar bloqueios.
+   * Só WhatsApp. Idempotente via `billing_notifications`.
+   */
+  async notifyOverdue3Days(): Promise<{ processed: number; notified: number }> {
+    const targetDate = dayjs().subtract(3, 'day').format('YYYY-MM-DD');
+    const charges = await this.repo.findByVencimentoAndStatuses(targetDate, [
+      MonthlyChargeStatus.OVERDUE,
+      MonthlyChargeStatus.BOLETO_ISSUED,
+      MonthlyChargeStatus.PENDING,
+    ]);
+
+    let notified = 0;
+    for (const charge of charges) {
+      try {
+        const existing = await this.billingNotifRepo.findExisting(
+          charge.id,
+          BillingNotificationKind.OVERDUE_3_DAYS,
+        );
+        if (existing) continue;
+        if (!charge.customer?.phone) continue;
+        if (charge.boleto?.status === BoletoStatus.PAID || charge.boleto?.paidAt) continue;
+
+        let whatsappSent = false;
+        let lastError: string | undefined;
+
+        try {
+          await this.whatsapp.sendTemplate({
+            phone: charge.customer.phone,
+            templateKey: 'fatura_vencida_3_dias',
+            variables: {
+              cliente_nome: charge.customer.name,
+            },
+            customerId: charge.customer.id,
+            monthlyChargeId: charge.id,
+          });
+          whatsappSent = true;
+        } catch (e: any) {
+          lastError = `whatsapp: ${e?.message}`;
+          this.logger.warn(`WhatsApp D+3 falhou (${charge.id}): ${e?.message}`);
+        }
+
+        if (whatsappSent) {
+          await this.billingNotifRepo.create({
+            monthlyChargeId: charge.id,
+            customerId: charge.customer.id,
+            kind: BillingNotificationKind.OVERDUE_3_DAYS,
+            whatsappSent: true,
+            emailSent: false,
+            errorMessage: lastError,
+          });
+          notified++;
+        }
+      } catch (e: any) {
+        this.logger.error(`Falha notifyOverdue3Days (mensalidade ${charge.id}): ${e?.message}`);
+      }
+    }
+
+    this.logger.log(
+      `notifyOverdue3Days: ${charges.length} encontradas, ${notified} notificadas (vencimento ${targetDate})`,
     );
     return { processed: charges.length, notified };
   }
@@ -480,11 +540,10 @@ export class MonthlyChargesService {
   }
 
   /**
-   * Cron diário: cobre toda a linha do tempo da cobrança mensal.
-   * - 06:07: marca inadimplência, gera mensalidades do dia 1, emite
-   *   boleto antecipado, notifica vencimento e aviso de desativação.
+   * Job diário 08:30 — inadimplência, geração D1, emissão D-5 e aviso de atraso.
+   * Lembrete de vencimento roda à parte às 10:00 (`dueDateJob`).
    */
-  @Cron('7 6 * * *', { name: 'monthly-charge-daily' })
+  @Cron('30 8 * * *', { name: 'monthly-charge-daily', timeZone: 'America/Sao_Paulo' })
   async dailyJob() {
     this.logger.log('⏰ dailyJob: iniciando linha do tempo de cobrança mensal');
     try {
@@ -503,18 +562,39 @@ export class MonthlyChargesService {
         await this.generate();
       }
 
-      // 3. Emite boletos 5 dias antes do vencimento
+      // 3. Emite cobranças 5 dias antes do vencimento
       await this.issueBoletosAnticipated();
 
-      // 4. Notifica vencimento hoje
-      await this.notifyDueDate();
-
-      // 5. Avisa 5 dias em atraso (tom de desativação)
+      // 4. Avisa 5 dias em atraso (tom de desativação)
       await this.notifyOverdueWarning();
 
       this.logger.log('⏰ dailyJob: concluído');
     } catch (e: any) {
       this.logger.error(`dailyJob falhou: ${e?.message}`);
+    }
+  }
+
+  /** 10:00 — lembrete curto se a fatura vence hoje e ainda não foi paga. */
+  @Cron('0 10 * * *', { name: 'monthly-charge-due-date', timeZone: 'America/Sao_Paulo' })
+  async dueDateJob() {
+    this.logger.log('⏰ dueDateJob: lembretes de vencimento');
+    try {
+      await this.notifyDueDate();
+      this.logger.log('⏰ dueDateJob: concluído');
+    } catch (e: any) {
+      this.logger.error(`dueDateJob falhou: ${e?.message}`);
+    }
+  }
+
+  /** 13:00 — D+3: fatura vencida, pedir pagamento para evitar bloqueios. */
+  @Cron('0 13 * * *', { name: 'monthly-charge-overdue-3d', timeZone: 'America/Sao_Paulo' })
+  async overdue3DaysJob() {
+    this.logger.log('⏰ overdue3DaysJob: lembretes D+3');
+    try {
+      await this.notifyOverdue3Days();
+      this.logger.log('⏰ overdue3DaysJob: concluído');
+    } catch (e: any) {
+      this.logger.error(`overdue3DaysJob falhou: ${e?.message}`);
     }
   }
 }

@@ -26,22 +26,32 @@ export function renderBoletoDisponivel(
   customer: { name: string },
   competencia: string,
 ): string {
+  const isPix = (boleto as any).paymentMethod === 'PIX';
+  const titulo = isPix ? 'PIX disponível' : 'Boleto disponível';
+  const intro = isPix
+    ? `Sua cobrança PIX da mensalidade de <strong>${competencia}</strong> está disponível.`
+    : `Seu boleto da mensalidade de <strong>${competencia}</strong> está disponível.`;
+  const codigoLabel = isPix ? 'PIX Copia e Cola' : 'Linha digitável';
+  const rodape = isPix
+    ? 'Cole o código no app do seu banco para pagar. Em caso de dúvidas, estamos à disposição.'
+    : 'O PDF do boleto está anexado a este email. Você também pode pagar pelo app do seu banco usando a linha digitável acima.';
+
   return `
 <!DOCTYPE html>
 <html lang="pt-BR">
-<head><meta charset="UTF-8"><title>Boleto disponível</title>
+<head><meta charset="UTF-8"><title>${titulo}</title>
 <style>${baseStyle}</style></head>
 <body><div class="container">
   <h2>Olá, ${customer.name}!</h2>
-  <p>Seu boleto da mensalidade de <strong>${competencia}</strong> está disponível.</p>
+  <p>${intro}</p>
   <table>
     <tr><td><strong>Valor</strong></td><td>R$ ${boleto.valor.toFixed(2).replace('.', ',')}</td></tr>
     <tr><td><strong>Vencimento</strong></td><td>${dayjs(boleto.vencimento).format('DD/MM/YYYY')}</td></tr>
     <tr><td><strong>Nosso número</strong></td><td>${boleto.nossoNumero}</td></tr>
-    <tr><td><strong>Linha digitável</strong></td><td style="font-family: monospace;">${boleto.linhaDigitavel || ''}</td></tr>
+    <tr><td><strong>${codigoLabel}</strong></td><td style="font-family: monospace; word-break: break-all;">${boleto.linhaDigitavel || ''}</td></tr>
   </table>
-  <p>O PDF do boleto está anexado a este email. Você também pode pagar pelo app do seu banco usando a linha digitável acima.</p>
-  <p class="muted">Em caso de dúvidas, entre em contato conosco. Obrigado!</p>
+  <p>${rodape}</p>
+  <p class="muted">Obrigado pela parceria!</p>
 </div></body></html>`;
 }
 
@@ -108,18 +118,19 @@ export function renderNfseAutorizada(
   return `
 <!DOCTYPE html>
 <html lang="pt-BR">
-<head><meta charset="UTF-8"><title>NFSe emitida</title>
+<head><meta charset="UTF-8"><title>A sua nota fiscal chegou</title>
 <style>${baseStyle}</style></head>
 <body><div class="container">
-  <h2>Olá, ${customer.name}!</h2>
-  <p>Sua <strong>Nota Fiscal de Serviços Eletrônica (NFSe)</strong> da mensalidade de <strong>${competencia}</strong> foi emitida.</p>
+  <h2>Olá, ${customer.name}! 📄</h2>
+  <p><strong>A sua nota fiscal chegou!</strong> 🎉</p>
+  <p>Segue a NFS-e da mensalidade de <strong>${competencia}</strong>.</p>
   <table>
     <tr><td><strong>Número</strong></td><td>${nfse.nfseNumber || '(processando)'}</td></tr>
     <tr><td><strong>Código de verificação</strong></td><td>${nfse.protocolo || '(processando)'}</td></tr>
     <tr><td><strong>Valor</strong></td><td>R$ ${valor}</td></tr>
     <tr><td><strong>Data de emissão</strong></td><td>${dayjs(nfse.createdAt).format('DD/MM/YYYY')}</td></tr>
   </table>
-  <p>O PDF e o XML da NFSe estão anexados a este email. Guarde-os para seus registros contábeis.</p>
-  <p class="muted">Obrigado pela confiança!</p>
+  <p>O PDF da nota fiscal está em anexo neste e-mail.</p>
+  <p class="muted">Obrigado pela parceria! 💙</p>
 </div></body></html>`;
 }
