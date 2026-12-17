@@ -1,6 +1,7 @@
 import { Entity, PrimaryGeneratedColumn, Column, OneToMany } from 'typeorm';
 import { Boleto } from '../../boletos/entities/boleto.entity';
 import { MonthlyCharge } from '../../monthly-charges/entities/monthly-charge.entity';
+import { ChargePaymentMethod } from '../enums/charge-payment-method';
 
 @Entity('customers')
 export class Customer {
@@ -71,6 +72,10 @@ export class Customer {
 
   @Column({ default: true })
   active!: boolean;
+
+  /** PIX (CobV) ou boleto bancário (Inter Cobrança v3). Default PIX. */
+  @Column({ type: 'enum', enum: ChargePaymentMethod, default: ChargePaymentMethod.PIX })
+  paymentMethod!: ChargePaymentMethod;
 
   @OneToMany(() => Boleto, (boleto) => boleto.customer)
   boletos?: Boleto[];

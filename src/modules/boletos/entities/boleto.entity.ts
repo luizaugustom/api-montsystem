@@ -11,6 +11,7 @@ import {
 import { Customer } from '../../customers/entities/customer.entity';
 import { Sale } from '../../sales/entities/sale.entity';
 import { MonthlyCharge } from '../../monthly-charges/entities/monthly-charge.entity';
+import { ChargePaymentMethod } from '../../customers/enums/charge-payment-method';
 
 export enum BoletoStatus {
   ISSUED = 'ISSUED',
@@ -22,6 +23,7 @@ export enum BoletoStatus {
 
 @Entity('boletos')
 @Index(['nossoNumero'], { unique: true })
+@Index(['codigoSolicitacao'])
 export class Boleto {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -31,6 +33,14 @@ export class Boleto {
 
   @Column({ default: '756' })
   banco!: string;
+
+  /** PIX CobV ou boleto bancário Inter Cobrança v3. */
+  @Column({ type: 'enum', enum: ChargePaymentMethod, default: ChargePaymentMethod.PIX })
+  paymentMethod!: ChargePaymentMethod;
+
+  /** Código de solicitação da Cobrança v3 (boleto assíncrono). */
+  @Column({ nullable: true })
+  codigoSolicitacao?: string;
 
   @Column({ type: 'uuid' })
   customerId!: string;

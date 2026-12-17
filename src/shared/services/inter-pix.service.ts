@@ -49,7 +49,13 @@ const SCOPES = [
   'pix.read',
   'webhook.read',
   'webhook.write',
+  'boleto-cobranca.write',
+  'boleto-cobranca.read',
 ].join(' ');
+
+function normalizePem(pem: string): string {
+  return (pem || '').replace(/\\n/g, '\n');
+}
 
 @Injectable()
 export class InterPixService {
@@ -93,8 +99,8 @@ export class InterPixService {
 
   private httpsAgent(cfg: BancoInterConfig): https.Agent {
     return new https.Agent({
-      cert: cfg.certPem,
-      key: cfg.keyPem,
+      cert: normalizePem(cfg.certPem),
+      key: normalizePem(cfg.keyPem),
       rejectUnauthorized: true,
     });
   }

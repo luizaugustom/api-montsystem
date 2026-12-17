@@ -9,6 +9,7 @@ import { join } from 'path';
 import { writeFileSync, existsSync, mkdirSync } from 'fs';
 import { CustomersService } from './customers.service';
 import { parseCurrency } from '../../shared/utils/currency';
+import { ChargePaymentMethod } from './enums/charge-payment-method';
 
 const CustomerSchema = z.object({
   name: z.string(),
@@ -28,6 +29,7 @@ const CustomerSchema = z.object({
   monthlyValue: z.preprocess((v) => parseCurrency(v), z.number().optional()),
   nextPaymentDate: z.string().optional(),
   productDescription: z.string().optional(),
+  paymentMethod: z.nativeEnum(ChargePaymentMethod).optional(),
 });
 
 @Controller('customers')

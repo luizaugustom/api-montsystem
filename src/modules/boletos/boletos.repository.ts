@@ -33,6 +33,13 @@ export class BoletosRepository {
     });
   }
 
+  findByCodigoSolicitacao(codigoSolicitacao: string): Promise<Boleto | null> {
+    return this.repo.findOne({
+      where: { codigoSolicitacao },
+      relations: ['customer', 'sale', 'monthlyCharge'],
+    });
+  }
+
   findAll(opts: {
     status?: BoletoStatus;
     customerId?: string;

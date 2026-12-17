@@ -51,11 +51,16 @@ export class BoletosController {
   async getPdf(@Param('id') id: string, @Res() res: Response) {
     const pdf = await this.service.getPdf(id);
     if (!pdf) {
-      return res.status(404).json({ message: 'Cobrança PIX não tem PDF — use o QR / copia e cola' });
+      return res
+        .status(404)
+        .json({ message: 'PDF indisponível (PIX usa QR/copia-e-cola; boleto ainda processando?)' });
     }
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${pdf.filename}"`);
-    fs.createReadStream(pdf.path).pipe(res);
+    if (pdf.path) {
+      return fs.createReadStream(pdf.path).pipe(res);
+    }
+    return res.send(pdf.buffer);
   }
 
   /**
@@ -96,11 +101,8 @@ export class BoletosController {
   }
 
   /**
-   * Webhook PIX Banco Inter.
+   * Webhook PIX Banco Inter (CobV).
    * Callback: https://<host>/api/boletos/webhook/inter
-   * Sem JWT. Valida `x-webhook-token` / body.webhookSecret quando configurado.
-   *
-   * Payloads típicos trazem `txid` (ou pix[].txid) quando a cobrança é liquidada.
    */
   @Post('webhook/inter')
   async webhookInter(@Body() body: any, @Req() req: Request) {
@@ -125,12 +127,59 @@ export class BoletosController {
       try {
         await this.service.markAsPaid({ nossoNumero: txid });
       } catch (e: any) {
-        // Cobrança desconhecida: ignora (outro sistema / teste sandbox).
         if (e?.status === 404 || e?.statusCode === 404) continue;
         throw e;
       }
     }
     return { ok: true };
+  }
+
+  /**
+   * Webhook Cobrança v3 (boleto bancário Inter).
+   * Callback: https://<host>/api/boletos/webhook/inter-cobranca
+   *
+   * Payloads típicos: codigoSolicitacao + situacao RECEBIDO / MARCADO_RECEBIDO.
+   */
+  @Post('webhook/inter-cobranca')
+  async webhookInterCobranca(@Body() body: any, @Req() req: Request) {
+    const cfg = this.integrations.getOne('banco-inter');
+    const provided = req.headers['x-webhook-token'] || body?.webhookSecret;
+    if (cfg.webhookSecret && provided !== cfg.webhookSecret) {
+      return { ok: false, message: 'Token inválido' };
+    }
+
+    const items = Array.isArray(body) ? body : [body];
+    let paid = 0;
+    for (const item of items) {
+      const cob = item?.cobranca || item?.data?.cobranca || item;
+      const codigo =
+        cob?.codigoSolicitacao ||
+        item?.codigoSolicitacao ||
+        item?.data?.codigoSolicitacao;
+      const situacao = String(cob?.situacao || item?.situacao || '').toUpperCase();
+      const nossoNumero = cob?.boleto?.nossoNumero || item?.boleto?.nossoNumero;
+
+      if (situacao && !['RECEBIDO', 'MARCADO_RECEBIDO'].includes(situacao)) {
+        continue;
+      }
+      if (!codigo && !nossoNumero) continue;
+
+      try {
+        await this.service.markAsPaid({
+          codigoSolicitacao: codigo,
+          nossoNumero,
+          paidAmountCents: cob?.valorTotalRecebido
+            ? Math.round(Number(cob.valorTotalRecebido) * 100)
+            : undefined,
+          paidAt: cob?.dataSituacao,
+        });
+        paid++;
+      } catch (e: any) {
+        if (e?.status === 404 || e?.statusCode === 404) continue;
+        throw e;
+      }
+    }
+    return { ok: true, paid };
   }
 
   /** Compat: antigo webhook Unimake. */
