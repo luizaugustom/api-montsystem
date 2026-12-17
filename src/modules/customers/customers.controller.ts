@@ -29,11 +29,11 @@ const CustomerSchema = z.object({
   city: nullToUndef(z.string().max(80).optional()),
   state: nullToUndef(z.string().length(2, 'UF deve ter 2 caracteres').optional()),
   acquisitionDate: nullToUndef(z.string().optional()),
-  entryValue: z.preprocess((v) => parseCurrency(v), z.number().nullish()),
-  monthlyValue: z.preprocess((v) => parseCurrency(v), z.number().nullish()),
+  entryValue: z.preprocess((v) => parseCurrency(v), z.number().optional()),
+  monthlyValue: z.preprocess((v) => parseCurrency(v), z.number().optional()),
   nextPaymentDate: nullToUndef(z.string().optional()),
   productDescription: nullToUndef(z.string().optional()),
-  paymentMethod: z.nativeEnum(ChargePaymentMethod).nullish(),
+  paymentMethod: nullToUndef(z.nativeEnum(ChargePaymentMethod).optional()),
 });
 
 @Controller('customers')
