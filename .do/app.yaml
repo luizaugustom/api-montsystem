@@ -16,7 +16,7 @@ services:
     dockerfile_path: Dockerfile
     source_dir: /
     github:
-      repo: SEU_ORG/api-montsystem
+      repo: luizaugustom/api-montsystem
       branch: main
       deploy_on_push: true
     http_port: 3000
