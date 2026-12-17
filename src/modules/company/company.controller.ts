@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, UseGuards, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Post, UseGuards, UploadedFile, UseInterceptors, Logger } from '@nestjs/common';
 import { CompanyService, CompanyConfig } from './company.service';
 import { AuthGuard } from '../auth/auth.guard';
 import { PermissionsGuard } from '../../shared/guards/permissions.guard';
@@ -8,16 +8,48 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { NFeSignatureService } from '../nfe/services/nfe-signature.service';
 import { NFeConfigService } from '../nfe/services/nfe-config.service';
+import { FocusNfeService, NfemontEmpresa } from '../nfse/services/focus-nfe.service';
 
 @Controller('company')
 @UseGuards(AuthGuard, PermissionsGuard)
 export class CompanyController {
-  constructor(private readonly service: CompanyService, private readonly nfeSignature: NFeSignatureService, private readonly nfeConfig: NFeConfigService) {}
+  private readonly logger = new Logger(CompanyController.name);
+
+  constructor(
+    private readonly service: CompanyService,
+    private readonly nfeSignature: NFeSignatureService,
+    private readonly nfeConfig: NFeConfigService,
+    private readonly focusNfe: FocusNfeService,
+  ) {}
 
   @Get()
   @Permissions('company', 'view')
   async getConfig() {
-    return this.service.get();
+    const local = await this.service.get();
+
+    try {
+      const emitente = await this.focusNfe.getEmpresaEmitente();
+      const fromNfe = mapNfemontToCompanyConfig(emitente, local);
+
+      // Espelha cadastro NFEMont no Postgres (preserva certificado/email/paths locais).
+      await this.service.save({
+        ...fromNfe,
+        certificate: local?.certificate ?? fromNfe.certificate,
+        email: local?.email ?? fromNfe.email,
+        paths: local?.paths ?? fromNfe.paths,
+      });
+
+      return {
+        ...fromNfe,
+        certificate: local?.certificate ?? fromNfe.certificate,
+        email: local?.email,
+        paths: local?.paths,
+        source: 'nfemont',
+      };
+    } catch (e: any) {
+      this.logger.debug(`GET /company sem NFEMont: ${e?.message || e}`);
+      return local ? { ...local, source: 'local' } : null;
+    }
   }
 
   @Post()
@@ -70,4 +102,45 @@ export class CompanyController {
       return { valid: false, message: e.message };
     }
   }
+}
+
+function mapNfemontToCompanyConfig(
+  emitente: NfemontEmpresa,
+  local: CompanyConfig | null,
+): CompanyConfig {
+  const end = emitente.endereco || {};
+  const ambiente =
+    emitente.ambiente_padrao === 'producao' || emitente.ambiente === 'producao'
+      ? 'producao'
+      : (local?.environment ?? 'homologacao');
+
+  return {
+    environment: ambiente,
+    uf: (end.uf || local?.uf || 'SP').toUpperCase(),
+    company: {
+      cnpj: String(emitente.cnpj || '').replace(/\D/g, ''),
+      ie: emitente.inscricao_estadual || local?.company?.ie || '',
+      im: emitente.inscricao_municipal || '',
+      name: emitente.razao_social || local?.company?.name || '',
+      fantasy: emitente.nome_fantasia || local?.company?.fantasy || '',
+      crt: Number(emitente.regime_tributario ?? local?.company?.crt ?? 1),
+      address: {
+        street: end.logradouro || local?.company?.address?.street || '',
+        number: end.numero || local?.company?.address?.number || '',
+        neighborhood: end.bairro || local?.company?.address?.neighborhood || '',
+        cep: (end.cep || local?.company?.address?.cep || '').replace(/\D/g, ''),
+        city: end.municipio || local?.company?.address?.city || '',
+        cityCode: end.codigo_municipio || local?.company?.address?.cityCode || '',
+        state: (end.uf || local?.company?.address?.state || 'SP').toUpperCase(),
+        complement: end.complemento || local?.company?.address?.complement || '',
+      },
+      contact: {
+        phone: local?.company?.contact?.phone || '',
+        email: local?.company?.contact?.email || '',
+      },
+    },
+    certificate: local?.certificate ?? { path: '', password: '' },
+    email: local?.email,
+    paths: local?.paths,
+  };
 }

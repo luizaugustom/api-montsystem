@@ -63,6 +63,42 @@ export interface FocusNfeResponse {
   erros?: Array<{ mensagem?: string; codigo?: string }>;
 }
 
+/** Cadastro do emitente no NFEMont (`GET /v2/empresa`). */
+export interface NfemontEmpresa {
+  cnpj: string;
+  razao_social: string;
+  nome_fantasia?: string | null;
+  inscricao_estadual?: string | null;
+  inscricao_municipal?: string | null;
+  cnae?: string | null;
+  emite_nfse?: boolean;
+  regime_tributario?: number;
+  nfse?: {
+    iss_aliquota_padrao?: number | null;
+    item_lista_servico_padrao?: string | null;
+    codigo_servico_municipal?: string | null;
+    codigo_tributario_municipio?: string | null;
+    nbs_padrao?: string | null;
+    ibs_c_ind_op?: string | null;
+    ibs_c_class_trib?: string | null;
+    rps_serie?: string | null;
+    rps_proximo_numero?: number | null;
+  } | null;
+  endereco?: {
+    logradouro?: string | null;
+    numero?: string | null;
+    complemento?: string | null;
+    bairro?: string | null;
+    codigo_municipio?: string | null;
+    municipio?: string | null;
+    uf?: string | null;
+    cep?: string | null;
+    pais?: string | null;
+  } | null;
+  ambiente?: string;
+  ambiente_padrao?: string;
+}
+
 @Injectable()
 export class FocusNfeService {
   private readonly logger = new Logger(FocusNfeService.name);
@@ -89,7 +125,7 @@ export class FocusNfeService {
       ? cfg.baseUrl
       : cfg.baseUrl; // mesmo host; ambiente diferencia o certificado
     return axios.create({
-      baseURL,
+      baseURL: baseURL.replace(/\/$/, ''),
       headers: {
         Authorization: `Basic ${auth}`,
         'Content-Type': 'application/json',
@@ -97,6 +133,26 @@ export class FocusNfeService {
       },
       timeout: 30000,
     });
+  }
+
+  /**
+   * Lê o emitente vinculado ao token NFEMont.
+   * Fonte de verdade dos dados cadastrais/fiscais da NFS-e (não o /empresa do Mont).
+   */
+  async getEmpresaEmitente(): Promise<NfemontEmpresa> {
+    const client = this.getClient();
+    const res = await client.get<NfemontEmpresa>('/v2/empresa', { validateStatus: () => true });
+    if (res.status === 401 || res.status === 403) {
+      throw new BadRequestException(
+        'Token NFEMont inválido — confira em /integracoes (aba NFS-e).',
+      );
+    }
+    if (res.status < 200 || res.status >= 300 || !res.data?.cnpj) {
+      throw new BadRequestException(
+        `Não foi possível ler a empresa no NFEMont (HTTP ${res.status}).`,
+      );
+    }
+    return res.data;
   }
 
   /**

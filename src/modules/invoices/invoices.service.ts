@@ -14,7 +14,6 @@ import { FocusNfeService } from '../nfse/services/focus-nfe.service';
 import { DanfeService } from '../nfe/services/danfe.service';
 import { NFeData } from '../nfe/interfaces/nfe.interface';
 import { CustomersService } from '../customers/customers.service';
-import { CompanyService } from '../company/company.service';
 import { buildCustomerAddress } from '../customers/customer-address';
 import { NFSE_SP_DEFAULTS } from '../nfse/nfse-sp-defaults';
 import * as fs from 'fs/promises';
@@ -81,11 +80,9 @@ export class InvoicesService {
     private nfeSignatureService: NFeSignatureService,
     private nfeWebServiceService: NFeWebServiceService,
     private danfeService: DanfeService,
-    // NFSe (Focus NFe)
+    // NFSe (NFEMont) — prestador vem do token; tomador do cliente
     private focusNfeService: FocusNfeService,
-    // Tomador (NFSe) e prestador (empresa)
     private customersService: CustomersService,
-    private companyService: CompanyService,
     // Repository direto do TypeORM para a mensalidade. Injetado aqui (e não
     // via MonthlyChargesRepository) para evitar ciclo de módulos — InvoicesService
     // é consumido por MonthlyChargesService.
@@ -97,7 +94,7 @@ export class InvoicesService {
     // Recusa explicitamente qualquer tentativa de spoofar prestador via payload
     if ((data as any).nfse?.prestador) {
       throw new BadRequestException(
-        'O prestador é definido pela empresa cadastrada em /empresa e não pode ser enviado no payload.',
+        'O prestador vem do cadastro da empresa no NFEMont (token) e não pode ser enviado no payload.',
       );
     }
 
@@ -368,9 +365,9 @@ export class InvoicesService {
   }
 
   /**
-   * Emite NFSe (nota de serviço) via Focus NFe.
-   * - Prestador vem da empresa cadastrada (company.im, NÃO ie).
-   * - Tomador vem do cliente vinculado à invoice (customerId).
+   * Emite NFSe via NFEMont.
+   * - Prestador / fiscais: `GET /v2/empresa` do token (não o cadastro local /empresa).
+   * - Tomador: cliente vinculado à invoice (customerId).
    */
   async sendNfse(id: string): Promise<IssuedInvoiceResult> {
     const invoice = await this.repo.findOne(id);
@@ -386,19 +383,19 @@ export class InvoicesService {
       );
     }
 
-    // Prestador — sempre da empresa cadastrada
-    const company = await this.companyService.get();
-    if (!company) {
+    // Prestador — sempre do NFEMont (empresa do token)
+    const emitente = await this.focusNfeService.getEmpresaEmitente();
+    if (!emitente.emite_nfse) {
       throw new BadRequestException(
-        'Empresa não cadastrada. Preencha os dados em /empresa antes de emitir NFSe.',
+        'A empresa do token NFEMont não está habilitada para NFS-e. Cadastre-a como empresa de serviço no console.',
       );
     }
-    if (!company.company.cnpj) {
-      throw new BadRequestException('CNPJ da empresa não configurado.');
+    if (!emitente.cnpj) {
+      throw new BadRequestException('CNPJ da empresa não retornado pelo NFEMont.');
     }
-    if (!company.company.im) {
+    if (!emitente.inscricao_municipal) {
       throw new BadRequestException(
-        'Inscrição Municipal (IM) da empresa não configurada. Preencha em /empresa antes de emitir NFSe.',
+        'Inscrição Municipal (CCM) ausente no NFEMont. Complete o cadastro da empresa NFS-e no console.',
       );
     }
 
@@ -412,7 +409,7 @@ export class InvoicesService {
     // Atualiza status
     await this.updateStatus(id, InvoiceStatus.PENDING);
 
-    // Defaults fiscais: rascunho da invoice → cadastro da empresa → fallbacks SP
+    // Defaults fiscais: rascunho da invoice → cadastro NFEMont → fallbacks SP
     let draft: {
       codigoServico?: string;
       descricaoDetalhada?: string;
@@ -426,15 +423,18 @@ export class InvoicesService {
       /* ignore */
     }
 
-    const co = company.company as any;
-    // Fixos da DANFSe modelo — só cliente/valor/descrição mudam por emissão.
-    const aliquota = Number(
-      draft.aliquotaIss ?? co.issAliquota ?? NFSE_SP_DEFAULTS.issAliquotaPercent,
-    );
+    const nfseCad = emitente.nfse || {};
+    const aliquotaPadrao =
+      nfseCad.iss_aliquota_padrao != null
+        ? Number(nfseCad.iss_aliquota_padrao) <= 1
+          ? Number(nfseCad.iss_aliquota_padrao) * 100
+          : Number(nfseCad.iss_aliquota_padrao)
+        : NFSE_SP_DEFAULTS.issAliquotaPercent;
+    const aliquota = Number(draft.aliquotaIss ?? aliquotaPadrao);
     const codigoMunicipal =
       draft.codigoServico ||
-      co.codigoServicoMunicipal ||
-      co.codigoTributarioMunicipio ||
+      nfseCad.codigo_servico_municipal ||
+      nfseCad.codigo_tributario_municipio ||
       NFSE_SP_DEFAULTS.codigoTributacaoMunicipal;
     // Discriminação = texto-base fixo + descrição do produto no cadastro do cliente
     const descricaoCliente = String(
@@ -453,10 +453,10 @@ export class InvoicesService {
     const focusPayload = {
       data_emissao: new Date().toISOString().slice(0, 10),
       prestador: {
-        cnpj: company.company.cnpj.replace(/\D/g, ''),
-        inscricao_municipal: company.company.im,
+        cnpj: String(emitente.cnpj).replace(/\D/g, ''),
+        inscricao_municipal: emitente.inscricao_municipal,
         codigo_municipio:
-          company.company.address?.cityCode || NFSE_SP_DEFAULTS.municipioIbge,
+          emitente.endereco?.codigo_municipio || NFSE_SP_DEFAULTS.municipioIbge,
       },
       tomador: {
         cpf_cnpj: (customer.cpfOrCnpj || '').replace(/\D/g, ''),
@@ -479,13 +479,14 @@ export class InvoicesService {
         aliquota,
         iss_retido: draft.issRetido ?? NFSE_SP_DEFAULTS.issRetido,
         item_lista_servico:
-          co.itemListaServico || NFSE_SP_DEFAULTS.codigoTributacaoNacional,
-        codigo_tributacao_nacional: NFSE_SP_DEFAULTS.codigoTributacaoNacional,
+          nfseCad.item_lista_servico_padrao || NFSE_SP_DEFAULTS.codigoTributacaoNacional,
+        codigo_tributacao_nacional:
+          nfseCad.item_lista_servico_padrao || NFSE_SP_DEFAULTS.codigoTributacaoNacional,
         codigo_tributario_municipio: codigoMunicipal,
         codigo_servico: codigoMunicipal,
-        nbs: co.nbs || NFSE_SP_DEFAULTS.nbs,
-        ibs_c_ind_op: co.ibsCIndOp || NFSE_SP_DEFAULTS.ibsCIndOp,
-        ibs_c_class_trib: co.ibsCClassTrib || NFSE_SP_DEFAULTS.ibsCClassTrib,
+        nbs: nfseCad.nbs_padrao || NFSE_SP_DEFAULTS.nbs,
+        ibs_c_ind_op: nfseCad.ibs_c_ind_op || NFSE_SP_DEFAULTS.ibsCIndOp,
+        ibs_c_class_trib: nfseCad.ibs_c_class_trib || NFSE_SP_DEFAULTS.ibsCClassTrib,
       },
       outras_informacoes: 'Emitido pelo sistema Mont System',
     } as any;
