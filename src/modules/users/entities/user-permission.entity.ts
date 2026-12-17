@@ -10,7 +10,7 @@ export class UserPermission {
   id!: string;
 
   @Index()
-  @Column()
+  @Column({ type: 'uuid' })
   userId!: string;
 
   @ManyToOne(() => User, (u) => u.permissions, { onDelete: 'CASCADE' })

@@ -12,8 +12,8 @@ export const NFSE_SP_DEFAULTS = {
   cnaeLabel: '62.04-0-00 - Consultoria em tecnologia da informação',
   /** Código de Tributação Nacional (cTribNac) — suporte técnico em informática */
   codigoTributacaoNacional: '010701',
-  /** Código de Tributação Municipal */
-  codigoTributacaoMunicipal: '001',
+  /** Código de serviço municipal Paulistana (5 dígitos — Pref. SP) */
+  codigoTributacaoMunicipal: '02675',
   /** NBS */
   nbs: '115013000',
   /** Alíquota ISS aproximada da nota modelo (~2%) */

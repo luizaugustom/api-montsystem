@@ -7,7 +7,7 @@
     "start:prod": "npm run migration:run:prod && node dist/src/main.js",
     "start:dev": "ts-node-dev --respawn --transpile-only src/main.ts",
     "build": "tsc -p tsconfig.build.json",
-    "test": "vitest",
+    "test": "vitest run",
     "test:watch": "vitest --watch",
     "test:e2e": "vitest --config vitest.e2e.config.ts",
     "typeorm": "ts-node --transpile-only ./node_modules/typeorm/cli.js",

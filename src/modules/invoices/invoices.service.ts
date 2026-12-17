@@ -15,6 +15,7 @@ import { DanfeService } from '../nfe/services/danfe.service';
 import { NFeData } from '../nfe/interfaces/nfe.interface';
 import { CustomersService } from '../customers/customers.service';
 import { buildCustomerAddress } from '../customers/customer-address';
+import { ibgeFromCep } from '../customers/ibge-from-cep';
 import { NFSE_SP_DEFAULTS } from '../nfse/nfse-sp-defaults';
 import * as fs from 'fs/promises';
 import * as path from 'path';
@@ -413,6 +414,16 @@ export class InvoicesService {
       throw new NotFoundException(`Cliente vinculado à nota (ID ${invoice.customerId}) não foi encontrado.`);
     }
     const tomadorEndereco = buildCustomerAddress(customer);
+    const ibgeTomador =
+      (await ibgeFromCep(tomadorEndereco.cep)) ||
+      tomadorEndereco.codigoMunicipio ||
+      '';
+    if (!ibgeTomador) {
+      throw new BadRequestException(
+        `Não foi possível resolver o código IBGE do município do tomador (CEP ${tomadorEndereco.cep}). Corrija o endereço do cliente.`,
+      );
+    }
+    tomadorEndereco.codigoMunicipio = ibgeTomador;
 
     // Atualiza status
     await this.updateStatus(id, InvoiceStatus.PENDING);

@@ -21,7 +21,8 @@ describe('buildCustomerAddress', () => {
       cep: '01310100',
       cidade: 'São Paulo',
       uf: 'SP',
-      codigoMunicipio: '3550308',
+      // IBGE resolvido na emissão via CEP — não forçar SP aqui.
+      codigoMunicipio: '',
     });
   });
 
@@ -35,7 +36,7 @@ describe('buildCustomerAddress', () => {
     expect(addr.cep).toBe('00000000');
     expect(addr.cidade).toBe('Não informada');
     expect(addr.uf).toBe('SP');
-    expect(addr.codigoMunicipio).toBe('3550308');
+    expect(addr.codigoMunicipio).toBe('');
   });
 
   it('tem as chaves esperadas pelo boletos.service', () => {
