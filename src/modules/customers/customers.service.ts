@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import axios from 'axios';
 import { CustomersRepository } from './customers.repository';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Customer } from './entities/customer.entity';
@@ -6,6 +7,23 @@ import {
   buildMonthlyValueHistoryOnChange,
   seedMonthlyValueHistory,
 } from './monthly-value-history';
+import { isValidCnpj, onlyDigits } from '../../shared/utils/cpf-cnpj';
+
+export interface CnpjLookupResult {
+  cnpj: string;
+  name: string;
+  tradeName: string | null;
+  email: string | null;
+  phone: string | null;
+  cep: string | null;
+  street: string | null;
+  number: string | null;
+  complement: string | null;
+  neighborhood: string | null;
+  city: string | null;
+  state: string | null;
+  situation: string | null;
+}
 
 @Injectable()
 export class CustomersService {
@@ -53,6 +71,74 @@ export class CustomersService {
 
   findByMonths(months: string[]) {
     return this.repo.findByNextPaymentMonths(months);
+  }
+
+  /**
+   * Consulta pública de CNPJ (BrasilAPI) e devolve campos prontos para o
+   * cadastro de cliente. Valida dígitos verificadores antes de chamar a API.
+   */
+  async lookupCnpj(raw: string): Promise<CnpjLookupResult> {
+    const cnpj = onlyDigits(raw);
+    if (cnpj.length !== 14) {
+      throw new BadRequestException('Informe um CNPJ com 14 dígitos.');
+    }
+    if (!isValidCnpj(cnpj)) {
+      throw new BadRequestException(`CNPJ ${cnpj} é inválido (dígito verificador).`);
+    }
+
+    const res = await axios.get(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`, {
+      timeout: 15000,
+      validateStatus: () => true,
+    });
+
+    if (res.status === 404) {
+      throw new NotFoundException(`CNPJ ${cnpj} não encontrado na Receita Federal.`);
+    }
+    if (res.status === 400) {
+      const msg =
+        (res.data && (res.data.message || res.data.detalhes)) ||
+        `CNPJ ${cnpj} inválido.`;
+      throw new BadRequestException(String(msg));
+    }
+    if (res.status < 200 || res.status >= 300 || !res.data) {
+      throw new BadRequestException(
+        `Falha ao consultar CNPJ na Receita (HTTP ${res.status}). Tente novamente.`,
+      );
+    }
+
+    const d = res.data as Record<string, any>;
+    const tipo = String(d.descricao_tipo_de_logradouro || '').trim();
+    const logradouro = String(d.logradouro || '').trim();
+    const street =
+      tipo && logradouro
+        ? `${tipo} ${logradouro}`.replace(/\s+/g, ' ').trim()
+        : logradouro || tipo || null;
+
+    const cepDigits = onlyDigits(d.cep);
+    const ddd = onlyDigits(d.ddd_telefone_1);
+    const phone = ddd.length >= 10 ? ddd : null;
+    const email = d.email ? String(d.email).trim() : null;
+
+    return {
+      cnpj,
+      name: String(d.razao_social || '').trim() || cnpj,
+      tradeName: d.nome_fantasia ? String(d.nome_fantasia).trim() : null,
+      email: email || null,
+      phone,
+      cep: cepDigits.length === 8 ? cepDigits : null,
+      street,
+      number: d.numero != null && String(d.numero).trim() !== '' ? String(d.numero).trim() : null,
+      complement:
+        d.complemento != null && String(d.complemento).trim() !== ''
+          ? String(d.complemento).trim()
+          : null,
+      neighborhood: d.bairro ? String(d.bairro).trim() : null,
+      city: d.municipio ? String(d.municipio).trim() : null,
+      state: d.uf ? String(d.uf).trim().toUpperCase() : null,
+      situation: d.descricao_situacao_cadastral
+        ? String(d.descricao_situacao_cadastral).trim()
+        : null,
+    };
   }
 
   /**

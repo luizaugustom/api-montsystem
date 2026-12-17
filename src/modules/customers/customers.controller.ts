@@ -69,6 +69,13 @@ export class CustomersController {
     return this.customers.findActive();
   }
 
+  /** Consulta CNPJ na Receita (BrasilAPI) para autofill do cadastro. */
+  @Get('lookup-cnpj/:cnpj')
+  @Permissions('customers', 'view')
+  lookupCnpj(@Param('cnpj') cnpj: string) {
+    return this.customers.lookupCnpj(cnpj);
+  }
+
   @Get(':id')
   @Permissions('customers', 'view')
   findOne(@Param('id') id: string) {
