@@ -104,6 +104,7 @@ export class InvoicesController {
   @Permissions('invoices', 'view')
   async findAll(
     @Query('status') status?: InvoiceStatus,
+    @Query('type') type?: InvoiceType,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('saleId') saleId?: string,
@@ -117,15 +118,16 @@ export class InvoicesController {
       return this.invoicesService.findByMonthlyChargeId(monthlyChargeId);
     }
 
+    let list =
+      startDate && endDate
+        ? await this.invoicesService.findByDateRange(startDate, endDate, { type })
+        : await this.invoicesService.findAll({ type });
+
     if (status) {
-      return this.invoicesService.findByStatus(status);
+      list = list.filter((inv: any) => inv.status === status);
     }
 
-    if (startDate && endDate) {
-      return this.invoicesService.findByDateRange(startDate, endDate);
-    }
-
-    return this.invoicesService.findAll();
+    return list;
   }
 
   @Get('stats')
@@ -186,6 +188,12 @@ export class InvoicesController {
   async nfseStatus(@Param('id') id: string) {
     const record = await this.invoicesService.getNfseStatus(id);
     return record ?? { status: 'unknown', mensagem: 'NFSe ainda não registrada na prefeitura.' };
+  }
+
+  @Post(':id/nfse-refresh')
+  @Permissions('invoices', 'view')
+  async nfseRefresh(@Param('id') id: string) {
+    return this.invoicesService.refreshNfseStatus(id);
   }
 
   @Post(':id/validate-before-send')

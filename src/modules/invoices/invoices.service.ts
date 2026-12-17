@@ -194,9 +194,12 @@ export class InvoicesService {
   return this.transformInvoiceForResponse(invoice);
   }
 
-  async findAll() {
-    const invoices = await this.repo.findAll();
-    return invoices.map(invoice => this.transformInvoiceForResponse(invoice));
+  async findAll(opts?: { type?: InvoiceType }) {
+    let invoices = await this.repo.findAll();
+    if (opts?.type) {
+      invoices = invoices.filter((i) => i.type === opts.type);
+    }
+    return this.enrichMany(invoices);
   }
 
   async findOne(id: string) {
@@ -204,27 +207,32 @@ export class InvoicesService {
     if (!invoice) {
       throw new NotFoundException(`Nota fiscal com ID ${id} não encontrada`);
     }
-    return this.transformInvoiceForResponse(invoice);
+    const [enriched] = await this.enrichMany([invoice]);
+    return enriched;
   }
 
   async findBySaleId(saleId: string) {
-    const invoices = await this.repo.findBySaleId(saleId);
-    return invoices.map(invoice => this.transformInvoiceForResponse(invoice));
+    return this.enrichMany(await this.repo.findBySaleId(saleId));
   }
 
   async findByMonthlyChargeId(monthlyChargeId: string) {
-    const invoices = await this.repo.findByMonthlyChargeId(monthlyChargeId);
-    return invoices.map(invoice => this.transformInvoiceForResponse(invoice));
+    return this.enrichMany(await this.repo.findByMonthlyChargeId(monthlyChargeId));
   }
 
-  async findByStatus(status: InvoiceStatus) {
-    const invoices = await this.repo.findByStatus(status);
-    return invoices.map(invoice => this.transformInvoiceForResponse(invoice));
+  async findByStatus(status: InvoiceStatus, opts?: { type?: InvoiceType }) {
+    let invoices = await this.repo.findByStatus(status);
+    if (opts?.type) {
+      invoices = invoices.filter((i) => i.type === opts.type);
+    }
+    return this.enrichMany(invoices);
   }
 
-  async findByDateRange(startDate: string, endDate: string) {
-    const invoices = await this.repo.findByDateRange(startDate, endDate);
-    return invoices.map(invoice => this.transformInvoiceForResponse(invoice));
+  async findByDateRange(startDate: string, endDate: string, opts?: { type?: InvoiceType }) {
+    let invoices = await this.repo.findByDateRange(startDate, endDate);
+    if (opts?.type) {
+      invoices = invoices.filter((i) => i.type === opts.type);
+    }
+    return this.enrichMany(invoices);
   }
 
   async updateStatus(id: string, status: InvoiceStatus, additionalData?: UpdateInvoiceData) {
@@ -537,6 +545,45 @@ export class InvoicesService {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Consulta o status no NFEMont (prefeitura) e sincroniza o registro local + Invoice.
+   */
+  async refreshNfseStatus(id: string): Promise<any> {
+    const invoice = await this.repo.findOne(id);
+    if (!invoice) throw new NotFoundException(`Nota fiscal com ID ${id} não encontrada`);
+
+    const record = await this.getNfseStatus(id);
+    if (!record?.ref) {
+      throw new BadRequestException('Esta nota ainda não possui emissão NFS-e registrada.');
+    }
+
+    const remote = await this.focusNfeService.consultar(record.ref);
+    const updated = await this.getNfseStatus(id);
+
+    if (updated?.status === 'authorized' && invoice.status !== InvoiceStatus.AUTHORIZED) {
+      await this.updateStatus(id, InvoiceStatus.AUTHORIZED, {
+        protocolNumber: updated.protocolo,
+        sefazResponse: updated.response,
+      });
+    } else if (
+      (updated?.status === 'rejected' || updated?.status === 'error') &&
+      invoice.status !== InvoiceStatus.REJECTED
+    ) {
+      await this.updateStatus(id, InvoiceStatus.REJECTED, {
+        rejectionReason: updated.rejectionReason || remote?.mensagem,
+        sefazResponse: updated.response,
+      });
+    } else if (updated?.status === 'cancelled' && invoice.status !== InvoiceStatus.CANCELLED) {
+      await this.updateStatus(id, InvoiceStatus.CANCELLED, {
+        rejectionReason: updated.rejectionReason,
+        sefazResponse: updated.response,
+      });
+    }
+
+    const [enriched] = await this.enrichMany([(await this.repo.findOne(id))!]);
+    return { invoice: enriched, nfse: updated, remote };
   }
 
   /**
@@ -884,12 +931,46 @@ export class InvoicesService {
   /**
    * Transforma Invoice entity para incluir valores calculados na resposta
    */
-  private transformInvoiceForResponse(invoice: Invoice) {
-    return {
+  private async enrichMany(invoices: Invoice[]) {
+    if (!invoices.length) return [];
+    const nfseMap = await this.focusNfeService.latestByInvoiceIds(invoices.map((i) => i.id));
+    return invoices.map((invoice) => this.transformInvoiceForResponse(invoice, nfseMap.get(invoice.id)));
+  }
+
+  private transformInvoiceForResponse(invoice: Invoice, nfse?: any) {
+    const base = {
       ...invoice,
       totalValue: invoice.totalValue, // getter da entity
       taxValue: invoice.taxValue, // getter da entity
       discountValue: invoice.discountValue, // getter da entity
+    };
+
+    if (!nfse) {
+      return {
+        ...base,
+        nfseId: null,
+        nfseRef: null,
+        nfseNumber: null,
+        nfseStatus: null,
+        nfseProtocol: null,
+        nfseUrlPdf: null,
+        nfseUrlXml: null,
+        nfseRejectionReason: null,
+      };
+    }
+
+    return {
+      ...base,
+      nfseId: nfse.id ?? null,
+      nfseRef: nfse.ref ?? null,
+      nfseNumber: nfse.nfseNumber ?? null,
+      nfseStatus: nfse.status ?? null,
+      nfseProtocol: nfse.protocolo ?? null,
+      nfseUrlPdf: nfse.urlPdf ?? null,
+      nfseUrlXml: nfse.urlXml ?? null,
+      nfseRejectionReason: nfse.rejectionReason ?? null,
+      // Compat com campos já tipados no front
+      protocolNumber: invoice.protocolNumber || nfse.protocolo || undefined,
     };
   }
 }

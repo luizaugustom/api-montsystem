@@ -300,6 +300,25 @@ export class FocusNfeService {
     return this.repo.find({ where, order: { createdAt: 'DESC' } });
   }
 
+  /** Último registro NFSe por invoiceId (mapa invoiceId → NfseEntity). */
+  async latestByInvoiceIds(invoiceIds: string[]): Promise<Map<string, NfseEntity>> {
+    const map = new Map<string, NfseEntity>();
+    const ids = [...new Set(invoiceIds.filter(Boolean))];
+    if (ids.length === 0) return map;
+
+    const rows = await this.repo
+      .createQueryBuilder('n')
+      .where('n.invoiceId IN (:...ids)', { ids })
+      .orderBy('n.createdAt', 'DESC')
+      .getMany();
+
+    for (const row of rows) {
+      if (!row.invoiceId || map.has(row.invoiceId)) continue;
+      map.set(row.invoiceId, row);
+    }
+    return map;
+  }
+
   private mapStatus(s: string): string {
     const normalized = (s || '').toLowerCase();
     if (normalized.includes('autoriz')) return NfseStatus.AUTHORIZED;
