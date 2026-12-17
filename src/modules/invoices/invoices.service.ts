@@ -479,7 +479,11 @@ export class InvoicesService {
         'Cliente sem "Descrição do produto". Preencha no cadastro do cliente antes de emitir a NFS-e.',
       );
     }
-    const descricaoServico = `${NFSE_SP_DEFAULTS.discriminacaoBase}\n${descricaoCliente}`;
+    // Pref. SP: CR/LF na discriminação devem ser '|' (tpDiscriminacao).
+    const descricaoServico = `${NFSE_SP_DEFAULTS.discriminacaoBase}|${descricaoCliente}`
+      .replace(/\r\n|\r|\n/g, '|')
+      .replace(/\s+/g, ' ')
+      .trim();
 
     const focusPayload = {
       data_emissao: dataEmissao,
