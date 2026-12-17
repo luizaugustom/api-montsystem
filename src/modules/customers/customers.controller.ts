@@ -11,25 +11,29 @@ import { CustomersService } from './customers.service';
 import { parseCurrency } from '../../shared/utils/currency';
 import { ChargePaymentMethod } from './enums/charge-payment-method';
 
+/** Front envia `null` para limpar opcionais; `.optional()` só aceita `undefined`. */
+const nullToUndef = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (v === null || v === '' ? undefined : v), schema);
+
 const CustomerSchema = z.object({
   name: z.string(),
-  phone: z.string(),
-  email: z.string().optional(),
-  cpfOrCnpj: z.string().optional(),
-  tradeName: z.string().max(120).optional(),
-  cep: z.string().regex(/^\d{8}$/, 'CEP deve ter 8 dígitos').optional(),
-  street: z.string().max(120).optional(),
-  number: z.string().max(10).optional(),
-  complement: z.string().max(60).optional(),
-  neighborhood: z.string().max(80).optional(),
-  city: z.string().max(80).optional(),
-  state: z.string().length(2, 'UF deve ter 2 caracteres').optional(),
-  acquisitionDate: z.string().optional(),
-  entryValue: z.preprocess((v) => parseCurrency(v), z.number().optional()),
-  monthlyValue: z.preprocess((v) => parseCurrency(v), z.number().optional()),
-  nextPaymentDate: z.string().optional(),
-  productDescription: z.string().optional(),
-  paymentMethod: z.nativeEnum(ChargePaymentMethod).optional(),
+  phone: nullToUndef(z.string().optional()),
+  email: nullToUndef(z.string().email('Email inválido').optional()),
+  cpfOrCnpj: nullToUndef(z.string().optional()),
+  tradeName: nullToUndef(z.string().max(120).optional()),
+  cep: nullToUndef(z.string().regex(/^\d{8}$/, 'CEP deve ter 8 dígitos').optional()),
+  street: nullToUndef(z.string().max(120).optional()),
+  number: nullToUndef(z.string().max(10).optional()),
+  complement: nullToUndef(z.string().max(60).optional()),
+  neighborhood: nullToUndef(z.string().max(80).optional()),
+  city: nullToUndef(z.string().max(80).optional()),
+  state: nullToUndef(z.string().length(2, 'UF deve ter 2 caracteres').optional()),
+  acquisitionDate: nullToUndef(z.string().optional()),
+  entryValue: z.preprocess((v) => parseCurrency(v), z.number().nullish()),
+  monthlyValue: z.preprocess((v) => parseCurrency(v), z.number().nullish()),
+  nextPaymentDate: nullToUndef(z.string().optional()),
+  productDescription: nullToUndef(z.string().optional()),
+  paymentMethod: z.nativeEnum(ChargePaymentMethod).nullish(),
 });
 
 @Controller('customers')
