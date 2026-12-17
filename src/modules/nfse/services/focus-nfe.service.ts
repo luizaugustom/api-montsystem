@@ -200,9 +200,15 @@ export class FocusNfeService {
         validateStatus: () => true,
       });
 
-      if (res.status >= 200 && res.status < 300) {
-        const body = res.data as FocusNfeResponse;
-        const status = this.mapStatus(body.status);
+      // NFEMont: autorizado=200, processando=202, rejeitado/erro=422 (corpo Focus).
+      const body = (res.data || {}) as FocusNfeResponse;
+      const isFocusEnvelope =
+        typeof body === 'object' &&
+        body !== null &&
+        (typeof body.status === 'string' || typeof body.mensagem === 'string');
+
+      if ((res.status >= 200 && res.status < 300) || (res.status === 422 && isFocusEnvelope)) {
+        const status = this.mapStatus(body.status || (res.status === 422 ? 'rejeitado' : 'erro'));
         record.status = status;
         record.protocolo = body.codigo_verificacao || undefined;
         record.nfseNumber = body.numero || undefined;
@@ -219,13 +225,16 @@ export class FocusNfeService {
           }
         }
         if (status === NfseStatus.REJECTED || status === NfseStatus.ERROR) {
-          record.rejectionReason = body.mensagem || (body.erros || []).map(e => e.mensagem).filter(Boolean).join('; ');
+          record.rejectionReason =
+            body.mensagem ||
+            (body.erros || []).map((e) => e.mensagem).filter(Boolean).join('; ') ||
+            `HTTP ${res.status}`;
         }
         await this.repo.save(record);
         return record;
       }
 
-      // Erro HTTP
+      // Erro HTTP sem envelope Focus
       record.status = NfseStatus.ERROR;
       record.rejectionReason = `HTTP ${res.status}: ${JSON.stringify(res.data)}`;
       record.response = JSON.stringify(res.data);

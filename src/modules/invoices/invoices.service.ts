@@ -17,6 +17,7 @@ import { CustomersService } from '../customers/customers.service';
 import { buildCustomerAddress } from '../customers/customer-address';
 import { ibgeFromCep } from '../customers/ibge-from-cep';
 import { NFSE_SP_DEFAULTS } from '../nfse/nfse-sp-defaults';
+import { isValidCpfOrCnpj } from '../../shared/utils/cpf-cnpj';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { InvoiceItem } from './entities/invoice_item.entity';
@@ -412,6 +413,12 @@ export class InvoicesService {
     const customer = await this.customersService.findOne(invoice.customerId);
     if (!customer) {
       throw new NotFoundException(`Cliente vinculado à nota (ID ${invoice.customerId}) não foi encontrado.`);
+    }
+    const docTomador = String(customer.cpfOrCnpj || '').replace(/\D/g, '');
+    if (!isValidCpfOrCnpj(docTomador)) {
+      throw new BadRequestException(
+        `CPF/CNPJ do cliente "${customer.name}" é inválido (${customer.cpfOrCnpj || 'vazio'}). Corrija o cadastro antes de emitir a NFS-e.`,
+      );
     }
     const tomadorEndereco = buildCustomerAddress(customer);
     const ibgeTomador =
