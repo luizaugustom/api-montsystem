@@ -566,6 +566,66 @@ export class InvoicesService {
   }
 
   /**
+   * XML da NFS-e para download (armazenado localmente ou buscado no NFEMont).
+   */
+  async getNfseXmlDownload(id: string): Promise<{ content: string; filename: string }> {
+    const record = await this.getNfseStatus(id);
+    if (!record?.ref) {
+      throw new BadRequestException('Esta nota ainda não possui emissão NFS-e registrada.');
+    }
+
+    let xml = typeof record.xml === 'string' ? record.xml.trim() : '';
+    if (!xml || xml.length < 20) {
+      const fetched = await this.focusNfeService.downloadXml(record.ref);
+      if (fetched) {
+        xml = fetched;
+        await this.focusNfeService.saveXml(record.ref, fetched);
+      }
+    }
+    if (!xml) {
+      throw new NotFoundException('XML da NFS-e indisponível. Tente “Consultar na prefeitura” e baixe de novo.');
+    }
+
+    const label = record.nfseNumber || record.ref || id;
+    return { content: xml, filename: `nfse-${label}.xml` };
+  }
+
+  /**
+   * PDF (ou página de consulta) da NFS-e — proxy autenticado a partir da URL do NFEMont.
+   */
+  async getNfsePdfDownload(
+    id: string,
+  ): Promise<{ buffer: Buffer; contentType: string; filename: string; externalUrl?: string }> {
+    const record = await this.getNfseStatus(id);
+    if (!record?.ref) {
+      throw new BadRequestException('Esta nota ainda não possui emissão NFS-e registrada.');
+    }
+    if (!record.urlPdf || !/^https?:\/\//i.test(record.urlPdf)) {
+      throw new NotFoundException('PDF da NFS-e indisponível para esta nota.');
+    }
+
+    const downloaded = await this.focusNfeService.downloadPdfFromUrl(record.urlPdf);
+    const label = record.nfseNumber || record.ref || id;
+    if (!downloaded) {
+      // Pref./ADN às vezes só expõem URL pública — devolve marcador para o front abrir.
+      return {
+        buffer: Buffer.alloc(0),
+        contentType: 'text/plain',
+        filename: `nfse-${label}.pdf`,
+        externalUrl: record.urlPdf,
+      };
+    }
+
+    const isPdf = /pdf/i.test(downloaded.contentType);
+    return {
+      buffer: downloaded.buffer,
+      contentType: downloaded.contentType,
+      filename: `nfse-${label}${isPdf ? '.pdf' : '.html'}`,
+      externalUrl: isPdf ? undefined : record.urlPdf,
+    };
+  }
+
+  /**
    * Retorna o último registro NFSe (Focus) desta nota, ou null.
    * Usado pela UI para "Consultar Status" sem chamar endpoint morto /nfse/consult.
    */

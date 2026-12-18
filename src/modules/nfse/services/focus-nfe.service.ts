@@ -213,13 +213,12 @@ export class FocusNfeService {
         record.protocolo = body.codigo_verificacao || undefined;
         record.nfseNumber = body.numero || undefined;
         record.urlPdf = body.url || undefined;
-        record.urlXml = body.url_xml || undefined;
+        record.urlXml = body.url_xml || `/v2/nfse/${encodeURIComponent(ref)}/xml`;
         record.response = JSON.stringify(body);
-        if (status === NfseStatus.AUTHORIZED && body.url_xml) {
-          // Baixa o XML autorizado para anexar em email etc.
+        if (status === NfseStatus.AUTHORIZED) {
           try {
-            const xmlRes = await client.get(body.url_xml, { responseType: 'text', validateStatus: () => true });
-            if (xmlRes.status === 200) record.xml = xmlRes.data as string;
+            const xml = await this.fetchXmlContent(client, ref, body.url_xml);
+            if (xml) record.xml = xml;
           } catch (e: any) {
             this.logger.warn(`Falha ao baixar XML: ${e?.message}`);
           }
@@ -262,12 +261,12 @@ export class FocusNfeService {
         existing.protocolo = body.codigo_verificacao || existing.protocolo;
         existing.nfseNumber = body.numero || existing.nfseNumber;
         existing.urlPdf = body.url || existing.urlPdf;
-        existing.urlXml = body.url_xml || existing.urlXml;
+        existing.urlXml = body.url_xml || existing.urlXml || `/v2/nfse/${encodeURIComponent(ref)}/xml`;
         existing.response = JSON.stringify(body);
-        if (body.url_xml && !existing.xml) {
+        if (!existing.xml || existing.xml.length < 20) {
           try {
-            const xmlRes = await client.get(body.url_xml, { responseType: 'text', validateStatus: () => true });
-            if (xmlRes.status === 200) existing.xml = xmlRes.data as string;
+            const xml = await this.fetchXmlContent(client, ref, body.url_xml);
+            if (xml) existing.xml = xml;
           } catch (e: any) {
             this.logger.warn(`Falha ao baixar XML na consulta: ${e?.message}`);
           }
@@ -277,6 +276,72 @@ export class FocusNfeService {
       return body;
     }
     return { status: 'erro', mensagem: `HTTP ${res.status}`, erros: [res.data] } as any;
+  }
+
+  /**
+   * Baixa o XML autorizado no NFEMont (`GET /v2/nfse/{ref}/xml` ou `url_xml`).
+   */
+  async downloadXml(ref: string): Promise<string | null> {
+    const client = this.getClient();
+    return this.fetchXmlContent(client, ref, null);
+  }
+
+  /** Persiste XML no registro local (após fetch sob demanda). */
+  async saveXml(ref: string, xml: string): Promise<void> {
+    const existing = await this.repo.findOne({ where: { ref } as any });
+    if (!existing) return;
+    existing.xml = xml;
+    if (!existing.urlXml) existing.urlXml = `/v2/nfse/${encodeURIComponent(ref)}/xml`;
+    await this.repo.save(existing);
+  }
+
+  /**
+   * Baixa o PDF (ou HTML da consulta pública) a partir da URL retornada na autorização.
+   */
+  async downloadPdfFromUrl(url: string): Promise<{ buffer: Buffer; contentType: string } | null> {
+    if (!url || !/^https?:\/\//i.test(url)) return null;
+    try {
+      const res = await axios.get(url, {
+        responseType: 'arraybuffer',
+        timeout: 30000,
+        validateStatus: () => true,
+        maxRedirects: 5,
+      });
+      if (res.status < 200 || res.status >= 300 || !res.data) return null;
+      const contentType = String(res.headers['content-type'] || 'application/octet-stream');
+      return { buffer: Buffer.from(res.data), contentType };
+    } catch (e: any) {
+      this.logger.warn(`Falha ao baixar PDF NFSe: ${e?.message}`);
+      return null;
+    }
+  }
+
+  private async fetchXmlContent(
+    client: AxiosInstance,
+    ref: string,
+    urlXml?: string | null,
+  ): Promise<string | null> {
+    const candidates: string[] = [];
+    if (urlXml && /^https?:\/\//i.test(urlXml)) candidates.push(urlXml);
+    if (urlXml && urlXml.startsWith('/')) candidates.push(urlXml);
+    candidates.push(`/v2/nfse/${encodeURIComponent(ref)}/xml`);
+
+    for (const pathOrUrl of candidates) {
+      try {
+        const res = await client.get(pathOrUrl, {
+          responseType: 'text',
+          validateStatus: () => true,
+          timeout: 30000,
+        });
+        if (res.status >= 200 && res.status < 300 && typeof res.data === 'string') {
+          const text = res.data.trim();
+          if (text.startsWith('<') || text.includes('<?xml')) return text;
+        }
+      } catch {
+        /* tenta próximo */
+      }
+    }
+    return null;
   }
 
   async cancelar(ref: string, justificativa: string): Promise<FocusNfeResponse> {

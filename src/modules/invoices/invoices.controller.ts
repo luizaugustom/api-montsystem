@@ -276,4 +276,38 @@ export class InvoicesController {
     res.setHeader('Content-Disposition', `inline; filename="${fileInfo.fileName}"`);
     return res.sendFile(fileInfo.absolutePath);
   }
+
+  /** Download XML da NFS-e (proxy autenticado → NFEMont). */
+  @Get(':id/nfse/xml')
+  @Permissions('invoices', 'view')
+  async getNfseXml(@Param('id') id: string, @Res() res: Response) {
+    const file = await this.invoicesService.getNfseXmlDownload(id);
+    res.setHeader('Content-Type', 'application/xml; charset=UTF-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    return res.send(file.content);
+  }
+
+  /** Download PDF da NFS-e (proxy autenticado → URL Pref./ADN). */
+  @Get(':id/nfse/pdf')
+  @Permissions('invoices', 'view')
+  async getNfsePdf(@Param('id') id: string, @Res() res: Response) {
+    const file = await this.invoicesService.getNfsePdfDownload(id);
+    if (file.externalUrl && (!file.buffer || file.buffer.length === 0)) {
+      return res.status(409).json({
+        message: 'PDF disponível apenas na consulta pública.',
+        url: file.externalUrl,
+      });
+    }
+    // Pref./ADN às vezes devolvem HTML: ainda assim entregamos o conteúdo;
+    // se não for PDF, o front pode abrir a URL externa.
+    if (file.externalUrl && !/pdf/i.test(file.contentType)) {
+      return res.status(409).json({
+        message: 'A prefeitura não disponibiliza PDF binário; abra a consulta pública.',
+        url: file.externalUrl,
+      });
+    }
+    res.setHeader('Content-Type', file.contentType || 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    return res.send(file.buffer);
+  }
 }
