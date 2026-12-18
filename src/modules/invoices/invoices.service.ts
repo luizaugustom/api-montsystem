@@ -117,6 +117,12 @@ export class InvoicesService {
       );
     }
 
+    const number = String(data.number ?? '').trim();
+    if (!number || number === 'NaN' || !/^[0-9A-Za-z_-]+$/.test(number)) {
+      throw new BadRequestException('Número da nota fiscal inválido.');
+    }
+    data.number = number;
+
     // Verificar se já existe nota fiscal com o mesmo número
     const existingInvoice = await this.repo.findByNumber(data.number);
     if (existingInvoice) {
@@ -298,17 +304,12 @@ export class InvoicesService {
   }
 
   /**
-   * Gera próximo número de nota fiscal baseado na série
+   * Gera próximo número de nota fiscal baseado na série.
+   * Usa só números 100% numéricos — evita parseInt("NaN") / parseInt("T123") → NaN.
    */
   async generateNextNumber(series: string): Promise<string> {
-    const lastInvoice = await this.repo.findLastBySeries(series);
-
-    if (!lastInvoice) {
-      return '1';
-    }
-
-    const lastNumber = parseInt(lastInvoice.number);
-    return (lastNumber + 1).toString();
+    const max = await this.repo.findMaxNumericNumberBySeries(series);
+    return String((max ?? 0) + 1);
   }
 
   /**

@@ -88,11 +88,26 @@ export class InvoicesRepository {
     return { total, authorized, cancelled, pending };
   }
 
-  // Buscar último número por série
+  // Buscar último número por série (ordem lexicográfica — legado)
   findLastBySeries(series: string) {
     return this.repo.findOne({
       where: { series } as any,
       order: { number: 'DESC' } as any
     } as any);
+  }
+
+  /**
+   * Maior número puramente numérico da série (ignora refs tipo "T…", "NaN", etc.).
+   */
+  async findMaxNumericNumberBySeries(series: string): Promise<number | null> {
+    const row = await this.repo
+      .createQueryBuilder('invoice')
+      .select('MAX(CAST(invoice.number AS INTEGER))', 'max')
+      .where('invoice.series = :series', { series })
+      .andWhere(`invoice.number ~ '^[0-9]+$'`)
+      .getRawOne<{ max: string | number | null }>();
+    if (row?.max === null || row?.max === undefined || row?.max === '') return null;
+    const n = Number(row.max);
+    return Number.isFinite(n) ? n : null;
   }
 }
