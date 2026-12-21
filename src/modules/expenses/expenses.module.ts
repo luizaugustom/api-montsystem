@@ -24,6 +24,7 @@ import { ExpenseCategoriesController } from './expense-categories.controller';
 
 import { ExpensesListener } from './expenses.listener';
 import { ExpensesCron } from './expenses.cron';
+import { ExpenseCategoriesSeeder } from './expense-categories.seeder';
 
 @Module({
   imports: [
@@ -47,6 +48,7 @@ import { ExpensesCron } from './expenses.cron';
     RecurringExpensesService,
     ExpensesListener,
     ExpensesCron,
+    ExpenseCategoriesSeeder,
   ],
   exports: [ExpensesService, RecurringExpensesService],
 })

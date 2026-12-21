@@ -136,6 +136,24 @@ export class InvoicesController {
     return this.invoicesService.getStats();
   }
 
+  /** ZIP com os XMLs das notas autorizadas no mês ou no período. */
+  @Get('nfse/xml-export')
+  @Permissions('invoices', 'view')
+  async exportIssuedXmls(
+    @Res() res: Response,
+    @Query('month') month?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('type') type?: InvoiceType,
+  ) {
+    const file = await this.invoicesService.exportIssuedXmlZip({ month, startDate, endDate, type });
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.setHeader('X-Exported-Count', String(file.exported));
+    res.setHeader('X-Missing-Count', String(file.missing));
+    return res.send(file.buffer);
+  }
+
   @Get('next-number/:series')
   @Permissions('invoices', 'view')
   async getNextNumber(@Param('series') series: string) {

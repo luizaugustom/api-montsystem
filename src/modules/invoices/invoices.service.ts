@@ -18,6 +18,7 @@ import { buildCustomerAddress } from '../customers/customer-address';
 import { ibgeFromCep } from '../customers/ibge-from-cep';
 import { NFSE_SP_DEFAULTS } from '../nfse/nfse-sp-defaults';
 import { isValidCpfOrCnpj } from '../../shared/utils/cpf-cnpj';
+import { createZip, safeZipName } from '../../shared/utils/zip';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { InvoiceItem } from './entities/invoice_item.entity';
@@ -588,6 +589,121 @@ export class InvoicesService {
 
     const label = record.nfseNumber || record.ref || id;
     return { content: xml, filename: `nfse-${label}.xml` };
+  }
+
+  /**
+   * ZIP com os XMLs das notas autorizadas no período.
+   * Aceita mês (`YYYY-MM`) ou intervalo `startDate`/`endDate`.
+   */
+  async exportIssuedXmlZip(opts: {
+    month?: string;
+    startDate?: string;
+    endDate?: string;
+    type?: InvoiceType;
+  }): Promise<{ buffer: Buffer; filename: string; exported: number; missing: number }> {
+    const range = this.resolveExportRange(opts.month, opts.startDate, opts.endDate);
+    let invoices = await this.repo.findByDateRange(range.startDate, range.endDate);
+    invoices = invoices.filter((inv) => inv.status === InvoiceStatus.AUTHORIZED);
+    if (opts.type) {
+      invoices = invoices.filter((inv) => inv.type === opts.type);
+    }
+    if (invoices.length === 0) {
+      throw new NotFoundException('Nenhuma nota fiscal emitida neste período.');
+    }
+
+    const enriched = await this.enrichMany(invoices);
+    const files: Array<{ name: string; data: string }> = [];
+    const missing: string[] = [];
+    const usedNames = new Set<string>();
+
+    for (const invoice of enriched) {
+      const xml = await this.readIssuedXml(invoice as Invoice);
+      const number = invoice.nfseNumber || invoice.number || invoice.id;
+      const label = invoice.type === InvoiceType.NFSE
+        ? `nfse-${number}`
+        : `${invoice.type}-${number}`;
+      if (!xml) {
+        missing.push(`${label} (${invoice.clientName || invoice.id})`);
+        continue;
+      }
+      let filename = `${safeZipName(label)}.xml`;
+      if (usedNames.has(filename)) filename = `${safeZipName(label)}-${invoice.id.slice(0, 8)}.xml`;
+      usedNames.add(filename);
+      files.push({ name: filename, data: xml });
+    }
+
+    if (files.length === 0) {
+      throw new NotFoundException('Nenhum XML disponível para as notas emitidas neste período.');
+    }
+
+    if (missing.length > 0) {
+      files.push({
+        name: '_nao-exportados.txt',
+        data: `Notas sem XML disponível:\n${missing.map((item) => `- ${item}`).join('\n')}\n`,
+      });
+    }
+
+    const filename = opts.month
+      ? `xmls-notas-${opts.month}.zip`
+      : `xmls-notas-${range.startDate}_${range.endDate}.zip`;
+
+    return {
+      buffer: createZip(files),
+      filename,
+      exported: files.filter((f) => f.name.endsWith('.xml')).length,
+      missing: missing.length,
+    };
+  }
+
+  private resolveExportRange(month?: string, startDate?: string, endDate?: string) {
+    if (month) {
+      if (!/^\d{4}-\d{2}$/.test(month)) {
+        throw new BadRequestException('Mês deve estar no formato YYYY-MM');
+      }
+      const start = dayjs(`${month}-01`);
+      if (!start.isValid()) throw new BadRequestException('Mês inválido');
+      return {
+        startDate: start.format('YYYY-MM-DD'),
+        endDate: start.endOf('month').format('YYYY-MM-DD'),
+      };
+    }
+    if (!startDate || !endDate) {
+      throw new BadRequestException('Selecione o mês ou o período (data inicial e final).');
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      throw new BadRequestException('Datas devem estar no formato YYYY-MM-DD');
+    }
+    if (startDate > endDate) {
+      throw new BadRequestException('A data inicial deve ser anterior ou igual à data final.');
+    }
+    return { startDate, endDate };
+  }
+
+  private async readIssuedXml(invoice: Invoice): Promise<string | null> {
+    if (invoice.type === InvoiceType.NFSE) {
+      try {
+        const file = await this.getNfseXmlDownload(invoice.id);
+        return file.content;
+      } catch {
+        return null;
+      }
+    }
+
+    if (!invoice.xmlFilePath) return null;
+    const candidates = [
+      invoice.xmlFilePath,
+      path.join(process.cwd(), 'storage', 'nfe', 'xml', path.basename(invoice.xmlFilePath)),
+      path.join(process.cwd(), 'storage', 'invoices', path.basename(invoice.xmlFilePath)),
+    ];
+    for (const candidate of candidates) {
+      try {
+        const content = await fs.readFile(candidate, 'utf8');
+        if (content.trim().length >= 20) return content;
+      } catch {
+        /* tenta o próximo caminho */
+      }
+    }
+    return null;
   }
 
   /**
