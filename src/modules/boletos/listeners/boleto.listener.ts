@@ -59,15 +59,6 @@ export class BoletoListener {
             customerId: customer.id,
             monthlyChargeId: monthlyCharge?.id,
           });
-          const pixCode = (boleto.linhaDigitavel || '').trim();
-          if (pixCode) {
-            await this.whatsapp.sendText({
-              phone: customer.phone,
-              text: pixCode,
-              customerId: customer.id,
-              monthlyChargeId: monthlyCharge?.id,
-            });
-          }
         } else {
           const publicPdf =
             boleto.urlPdf && /^https?:\/\//i.test(boleto.urlPdf) ? boleto.urlPdf : undefined;

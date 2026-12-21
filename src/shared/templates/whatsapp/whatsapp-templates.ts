@@ -38,6 +38,12 @@ export interface WhatsAppTemplate {
   meta?: WhatsAppMetaTemplateRef;
 }
 
+const META_LANG = process.env.META_WA_TPL_LANG || 'pt_BR';
+
+function metaRef(name: string, bodyVars: string[]): WhatsAppMetaTemplateRef {
+  return { name, language: META_LANG, bodyVars };
+}
+
 export const WHATSAPP_TEMPLATES: Record<WhatsAppTemplateKey, WhatsAppTemplate> = {
   boleto_disponivel: {
     key: 'boleto_disponivel',
@@ -54,6 +60,7 @@ Sua cobrança de mensalidade (*{{competencia}}*) já está disponível — com c
 📎 O PDF do boleto segue em anexo neste WhatsApp (e também por e-mail, se cadastrado).
 
 Qualquer dúvida, estamos à disposição!`,
+    meta: metaRef('boleto_disponivel', ['cliente_nome', 'competencia', 'valor', 'vencimento', 'linha_digitavel']),
   },
   cobranca_pix_disponivel: {
     key: 'cobranca_pix_disponivel',
@@ -65,7 +72,11 @@ Sua cobrança PIX de mensalidade (*{{competencia}}*) já está pronta. Agradecem
 💰 Valor: R$ {{valor}}
 📅 Vencimento: {{vencimento}}
 
-Na próxima mensagem enviamos o *PIX Copia e Cola* — é só colar no app do seu banco. Qualquer dúvida, estamos à disposição!`,
+PIX Copia e Cola:
+{{pix_copia_cola}}
+
+Qualquer dúvida, estamos à disposição!`,
+    meta: metaRef('cobranca_pix_disponivel', ['cliente_nome', 'competencia', 'valor', 'vencimento', 'pix_copia_cola']),
   },
   boleto_vencido: {
     key: 'boleto_vencido',
@@ -81,28 +92,29 @@ Identificamos que o boleto de *{{competencia}}* está em atraso:
 Para regularizar, você pode pagar pelo boleto atualizado que enviaremos por email. Caso já tenha pago, por favor desconsidere.
 
 Estamos à disposição!`,
+    meta: metaRef('boleto_vencido', ['cliente_nome', 'competencia', 'valor', 'vencimento', 'linha_digitavel']),
   },
   boleto_vencimento_hoje: {
     key: 'boleto_vencimento_hoje',
     title: 'Vencimento hoje',
-    text: `Oii, {{cliente_nome}}! 😊📅
+    text: `Olá, {{cliente_nome}}!
 
-Passei só pra lembrar que *hoje* é o vencimento da sua fatura. 💙
+Passando para lembrar que *hoje* é o dia do vencimento da sua mensalidade.
 
-Se já pagou, desconsidere essa mensagem! 🙌`,
+Se já pagou, desconsidere essa mensagem! Qualquer dúvida, estamos à disposição.`,
+    meta: metaRef('boleto_vencimento_hoje', ['cliente_nome']),
   },
   fatura_vencida_3_dias: {
     key: 'fatura_vencida_3_dias',
     title: 'Fatura vencida (3 dias)',
-    text: `Oii, {{cliente_nome}}! 😊
+    text: `Olá, {{cliente_nome}}!
 
-Passando pra lembrar que sua fatura *venceu* e ainda não identificamos o pagamento. ⚠️
+Passando para lembrar que sua fatura venceu e ainda não identificamos o pagamento.
 
-Pra evitar bloqueios no sistema, peço que regularize o quanto antes. 🙏
+Para evitar bloqueios no sistema, regularize o quanto antes.
 
-Agradecemos de coração pela parceria! 💙🤝
-
-Se já pagou, desconsidere essa mensagem. 🙌`,
+Se já pagou, desconsidere essa mensagem.`,
+    meta: metaRef('fatura_vencida_3_dias', ['cliente_nome']),
   },
   aviso_desativacao_5_dias: {
     key: 'aviso_desativacao_5_dias',
@@ -117,6 +129,7 @@ Identificamos que o boleto da mensalidade *{{competencia}}* está em atraso há 
 Se o pagamento não for regularizado, seu acesso ao sistema será desativado.
 
 Para regularizar, entre em contato ou pague pelo boleto atualizado enviado por email.`,
+    meta: metaRef('aviso_desativacao_5_dias', ['cliente_nome', 'competencia', 'valor', 'vencimento']),
   },
   pagamento_confirmado: {
     key: 'pagamento_confirmado',
@@ -130,6 +143,7 @@ Recebemos o pagamento da sua mensalidade de *{{competencia}}*:
 🧾 NFSe: {{nfse_link}}
 
 O comprovante e a NFSe também foram enviados por email. Obrigado pela pontualidade!`,
+    meta: metaRef('pagamento_confirmado', ['cliente_nome', 'competencia', 'valor_pago', 'data_pagamento', 'nfse_link']),
   },
   nfse_emitida: {
     key: 'nfse_emitida',
@@ -144,6 +158,7 @@ Sua Nota Fiscal de Serviços Eletrônica (NFSe) da mensalidade de *{{competencia
 📄 PDF: {{nfse_pdf_url}}
 
 O XML e o PDF também estão anexados no email.`,
+    meta: metaRef('nfse_emitida', ['cliente_nome', 'competencia', 'nfse_numero', 'nfse_codigo', 'valor', 'nfse_pdf_url']),
   },
   cobranca_avulsa: {
     key: 'cobranca_avulsa',
@@ -157,6 +172,7 @@ Segue cobrança referente a *{{descricao}}*:
 🔢 Linha digitável: {{linha_digitavel}}
 
 Caso já tenha efetuado o pagamento, por favor desconsidere.`,
+    meta: metaRef('cobranca_avulsa', ['cliente_nome', 'descricao', 'valor', 'vencimento', 'linha_digitavel']),
   },
   despesa_vencimento: {
     key: 'despesa_vencimento',
@@ -170,6 +186,7 @@ Caso já tenha efetuado o pagamento, por favor desconsidere.`,
 🏷 Categoria: {{categoria}}
 
 Não deixe passar da data. Qualquer ajuste, atualize no painel de Despesas do Mont System.`,
+    meta: metaRef('despesa_vencimento', ['dias_restantes', 'descricao', 'fornecedor', 'valor', 'vencimento', 'categoria']),
   },
   boas_vindas_mensalidade: {
     key: 'boas_vindas_mensalidade',
@@ -184,12 +201,7 @@ Seja bem-vindo(a) à *MONT*! 🤝 Agradecemos a parceria e a confiança em nosso
 Ao efetuar o pagamento da *primeira mensalidade*, você declara ter lido e *concordado* com os Termos de Uso.
 
 Qualquer dúvida, estamos à disposição! 😊`,
-    // Template UTILITY/MARKETING aprovado no WABA — override: META_WA_TPL_BOAS_VINDAS
-    meta: {
-      name: process.env.META_WA_TPL_BOAS_VINDAS || 'boas_vindas_mensalidade',
-      language: process.env.META_WA_TPL_LANG || 'pt_BR',
-      bodyVars: ['cliente_nome', 'link_termos'],
-    },
+    meta: metaRef(process.env.META_WA_TPL_BOAS_VINDAS || 'boas_vindas_mensalidade', ['cliente_nome', 'link_termos']),
   },
 };
 

@@ -35,15 +35,20 @@ export class WhatsappService {
     const text = renderTemplate(opts.templateKey, opts.variables);
     const metaRef = getMetaTemplateRef(opts.templateKey);
 
-    // Template Meta aprovado: obrigatório para iniciar conversa (boas-vindas etc.).
-    if (metaRef && !opts.mediaUrl) {
+    // Template Meta aprovado: obrigatório para iniciar conversa fora da janela de 24h.
+    // Mídia (PDF) não abre a janela; o HSM vai no corpo. Anexo só depois, se a sessão existir.
+    if (metaRef) {
       return this.sendMetaTemplate({
         phone: opts.phone,
         text,
         templateKey: opts.templateKey,
         metaName: metaRef.name,
         language: metaRef.language,
-        bodyParameters: metaRef.bodyVars.map((k) => String(opts.variables[k] ?? '')),
+        bodyParameters: metaRef.bodyVars.map((k) => {
+          const v = opts.variables[k];
+          const s = v == null ? '' : String(v).trim();
+          return s || '—';
+        }),
         customerId: opts.customerId,
         monthlyChargeId: opts.monthlyChargeId,
       });
