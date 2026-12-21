@@ -16,10 +16,26 @@ export type WhatsAppTemplateKey =
   | 'despesa_vencimento'
   | 'boas_vindas_mensalidade';
 
+/**
+ * Mapeamento para template aprovado no Meta Business Manager (Cloud API).
+ * Obrigatório para mensagens iniciadas pelo negócio fora da janela de 24h
+ * (erro Meta: "Re-engagement message").
+ */
+export interface WhatsAppMetaTemplateRef {
+  /** Nome do template aprovado no WABA (ex.: boas_vindas_mensalidade). */
+  name: string;
+  /** Código de idioma do template (ex.: pt_BR). */
+  language: string;
+  /** Ordem das variáveis do BODY ({{1}}, {{2}}, …) — chaves do nosso render. */
+  bodyVars: string[];
+}
+
 export interface WhatsAppTemplate {
   key: WhatsAppTemplateKey;
   title: string;
   text: string;
+  /** Se definido, o envio usa a Cloud API `type=template` em vez de texto livre. */
+  meta?: WhatsAppMetaTemplateRef;
 }
 
 export const WHATSAPP_TEMPLATES: Record<WhatsAppTemplateKey, WhatsAppTemplate> = {
@@ -168,6 +184,12 @@ Seja bem-vindo(a) à *MONT*! 🤝 Agradecemos a parceria e a confiança em nosso
 Ao efetuar o pagamento da *primeira mensalidade*, você declara ter lido e *concordado* com os Termos de Uso.
 
 Qualquer dúvida, estamos à disposição! 😊`,
+    // Template UTILITY/MARKETING aprovado no WABA — override: META_WA_TPL_BOAS_VINDAS
+    meta: {
+      name: process.env.META_WA_TPL_BOAS_VINDAS || 'boas_vindas_mensalidade',
+      language: process.env.META_WA_TPL_LANG || 'pt_BR',
+      bodyVars: ['cliente_nome', 'link_termos'],
+    },
   },
 };
 
@@ -178,4 +200,18 @@ export function renderTemplate(key: WhatsAppTemplateKey, vars: Record<string, st
     const v = vars[k];
     return v == null ? '' : String(v);
   });
+}
+
+export function getMetaTemplateRef(key: WhatsAppTemplateKey): WhatsAppMetaTemplateRef | null {
+  return WHATSAPP_TEMPLATES[key]?.meta ?? null;
+}
+
+export function isMetaReengagementError(message?: string | null): boolean {
+  const m = String(message || '').toLowerCase();
+  return (
+    m.includes('re-engagement') ||
+    m.includes('131047') ||
+    m.includes('outside the allowed window') ||
+    m.includes('#131047')
+  );
 }

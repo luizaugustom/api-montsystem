@@ -197,13 +197,15 @@ export class InterPixService {
     };
 
     if (cfg.multaPercent > 0 || cfg.jurosPercent > 0) {
+      // Inter exige valorPerc no padrão \d{1,10}\.\d{2} (ex.: "2.00", não "2").
+      const perc = (n: number) => Number(n).toFixed(2);
       body.valor = {
         original: valorStr,
         ...(cfg.multaPercent > 0
-          ? { multa: { modalidade: '2', valorPerc: String(cfg.multaPercent) } }
+          ? { multa: { modalidade: '2', valorPerc: perc(cfg.multaPercent) } }
           : {}),
         ...(cfg.jurosPercent > 0
-          ? { juros: { modalidade: '2', valorPerc: String(cfg.jurosPercent) } }
+          ? { juros: { modalidade: '2', valorPerc: perc(cfg.jurosPercent) } }
           : {}),
       };
     }

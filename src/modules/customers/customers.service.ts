@@ -8,6 +8,7 @@ import {
   seedMonthlyValueHistory,
 } from './monthly-value-history';
 import { isValidCnpj, onlyDigits } from '../../shared/utils/cpf-cnpj';
+import { CustomerWelcomeListener } from './listeners/customer-welcome.listener';
 
 export interface CnpjLookupResult {
   cnpj: string;
@@ -27,7 +28,11 @@ export interface CnpjLookupResult {
 
 @Injectable()
 export class CustomersService {
-  constructor(private repo: CustomersRepository, private events: EventEmitter2) {}
+  constructor(
+    private repo: CustomersRepository,
+    private events: EventEmitter2,
+    private welcome: CustomerWelcomeListener,
+  ) {}
 
   async create(data: Partial<Customer>) {
     const monthlyValueHistory =
@@ -71,6 +76,17 @@ export class CustomersService {
 
   findByMonths(months: string[]) {
     return this.repo.findByNextPaymentMonths(months);
+  }
+
+  /** Reenvia WhatsApp de boas-vindas (template Meta). */
+  async resendWelcome(id: string) {
+    const customer = await this.repo.findOne(id);
+    if (!customer) throw new NotFoundException(`Cliente ${id} não encontrado`);
+    const result = await this.welcome.sendWelcome(customer);
+    if (!result.ok) {
+      throw new BadRequestException(result.error || 'Falha ao reenviar boas-vindas');
+    }
+    return { message: 'Boas-vindas enviadas', customerId: id };
   }
 
   /**

@@ -90,6 +90,50 @@ export class MetaWhatsappService {
     }
   }
 
+  /**
+   * Envia template aprovado no Business Manager (abre conversa fora da janela 24h).
+   * `bodyParameters` na ordem de {{1}}, {{2}}, … do BODY do template.
+   */
+  async sendTemplateMessage(opts: {
+    phone: string;
+    name: string;
+    language?: string;
+    bodyParameters?: string[];
+  }): Promise<MetaApiResponse> {
+    const cfg = this.requireConfig();
+    const components: Array<Record<string, any>> = [];
+    if (opts.bodyParameters && opts.bodyParameters.length > 0) {
+      components.push({
+        type: 'body',
+        parameters: opts.bodyParameters.map((text) => ({
+          type: 'text',
+          text: String(text ?? '').slice(0, 1024) || '—',
+        })),
+      });
+    }
+    try {
+      const res = await this.client().post<any>(
+        `/${cfg.phoneNumberId}/messages`,
+        {
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: opts.phone,
+          type: 'template',
+          template: {
+            name: opts.name,
+            language: { code: opts.language || 'pt_BR' },
+            ...(components.length ? { components } : {}),
+          },
+        },
+        { validateStatus: () => true },
+      );
+      return this.mapSendResponse(res.status, res.data);
+    } catch (e: any) {
+      this.logger.error(`Meta sendTemplateMessage falhou: ${e?.message}`);
+      return { error: e?.message || 'Erro' };
+    }
+  }
+
   async sendMedia(payload: MetaSendMediaPayload): Promise<MetaApiResponse> {
     const cfg = this.requireConfig();
     const type = payload.mediatype;

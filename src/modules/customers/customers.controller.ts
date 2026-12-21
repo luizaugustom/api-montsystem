@@ -80,6 +80,13 @@ export class CustomersController {
     return this.customers.lookupCnpj(cnpj);
   }
 
+  /** Reenvia WhatsApp de boas-vindas (útil após aprovar template na Meta). */
+  @Post(':id/resend-welcome')
+  @Permissions('customers', 'edit')
+  resendWelcome(@Param('id') id: string) {
+    return this.customers.resendWelcome(id);
+  }
+
   @Get(':id')
   @Permissions('customers', 'view')
   findOne(@Param('id') id: string) {

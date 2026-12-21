@@ -2,7 +2,12 @@ import { Injectable, Logger } from '@nestjs/common';
 import { WhatsappRepository } from './whatsapp.repository';
 import { MetaWhatsappService } from '../../shared/services/meta-whatsapp.service';
 import { WhatsappMessage, WhatsappMessageStatus } from './entities/whatsapp-message.entity';
-import { renderTemplate, WhatsAppTemplateKey } from '../../shared/templates/whatsapp/whatsapp-templates';
+import {
+  getMetaTemplateRef,
+  isMetaReengagementError,
+  renderTemplate,
+  WhatsAppTemplateKey,
+} from '../../shared/templates/whatsapp/whatsapp-templates';
 
 @Injectable()
 export class WhatsappService {
@@ -15,6 +20,8 @@ export class WhatsappService {
 
   /**
    * Renderiza e envia um template, salvando log.
+   * Se o template tiver `meta` (HSM aprovado no WABA), usa Cloud API `type=template`
+   * — necessário para contato fora da janela de 24h (ex.: boas-vindas).
    */
   async sendTemplate(opts: {
     phone: string;
@@ -26,7 +33,23 @@ export class WhatsappService {
     mediaCaption?: string;
   }): Promise<WhatsappMessage> {
     const text = renderTemplate(opts.templateKey, opts.variables);
-    return this.sendText({
+    const metaRef = getMetaTemplateRef(opts.templateKey);
+
+    // Template Meta aprovado: obrigatório para iniciar conversa (boas-vindas etc.).
+    if (metaRef && !opts.mediaUrl) {
+      return this.sendMetaTemplate({
+        phone: opts.phone,
+        text,
+        templateKey: opts.templateKey,
+        metaName: metaRef.name,
+        language: metaRef.language,
+        bodyParameters: metaRef.bodyVars.map((k) => String(opts.variables[k] ?? '')),
+        customerId: opts.customerId,
+        monthlyChargeId: opts.monthlyChargeId,
+      });
+    }
+
+    const sent = await this.sendText({
       phone: opts.phone,
       text,
       templateKey: opts.templateKey,
@@ -35,6 +58,84 @@ export class WhatsappService {
       mediaUrl: opts.mediaUrl,
       mediaCaption: opts.mediaCaption,
     });
+
+    if (sent.status === WhatsappMessageStatus.FAILED && isMetaReengagementError(sent.errorMessage)) {
+      sent.errorMessage =
+        `${sent.errorMessage} — fora da janela de 24h. Cadastre/aprove o template Meta correspondente e use envio via HSM.`;
+      return this.repo.save(sent);
+    }
+    return sent;
+  }
+
+  /** Envio via template aprovado (Cloud API). */
+  private async sendMetaTemplate(opts: {
+    phone: string;
+    text: string;
+    templateKey: string;
+    metaName: string;
+    language: string;
+    bodyParameters: string[];
+    customerId?: string;
+    monthlyChargeId?: string;
+  }): Promise<WhatsappMessage> {
+    const normalized = MetaWhatsappService.normalizePhone(opts.phone);
+    if (!normalized) {
+      return await this.repo.create({
+        phone: opts.phone,
+        text: opts.text,
+        templateKey: opts.templateKey,
+        customerId: opts.customerId,
+        monthlyChargeId: opts.monthlyChargeId,
+        status: WhatsappMessageStatus.FAILED,
+        errorMessage: 'Telefone inválido',
+        direction: 'OUTBOUND' as any,
+      });
+    }
+
+    const queued = await this.repo.create({
+      phone: normalized,
+      text: opts.text,
+      templateKey: opts.templateKey,
+      customerId: opts.customerId,
+      monthlyChargeId: opts.monthlyChargeId,
+      status: WhatsappMessageStatus.QUEUED,
+      direction: 'OUTBOUND' as any,
+      payload: {
+        metaTemplate: opts.metaName,
+        language: opts.language,
+        bodyParameters: opts.bodyParameters,
+      } as any,
+    });
+
+    if (!this.meta.isConfigured()) {
+      queued.status = WhatsappMessageStatus.FAILED;
+      queued.errorMessage = 'WhatsApp Meta não configurado';
+      return this.repo.save(queued);
+    }
+
+    try {
+      const res = await this.meta.sendTemplateMessage({
+        phone: normalized,
+        name: opts.metaName,
+        language: opts.language,
+        bodyParameters: opts.bodyParameters,
+      });
+      if (res.error) {
+        queued.status = WhatsappMessageStatus.FAILED;
+        queued.errorMessage = res.error;
+        this.logger.warn(
+          `WhatsApp template Meta "${opts.metaName}" falhou para ${normalized}: ${res.error}`,
+        );
+      } else {
+        queued.status = WhatsappMessageStatus.SENT;
+        queued.providerMessageId = res.messageId || res.id || undefined;
+      }
+      return this.repo.save(queued);
+    } catch (e: any) {
+      queued.status = WhatsappMessageStatus.FAILED;
+      queued.errorMessage = e?.message || 'Erro';
+      return this.repo.save(queued);
+    }
   }
 
   /**

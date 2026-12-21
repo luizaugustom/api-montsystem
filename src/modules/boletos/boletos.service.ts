@@ -137,9 +137,11 @@ export class BoletosService {
     nossoNumero?: string;
   }): Promise<Boleto> {
     const valor = ctx.valorCents / 100;
-    const txid = ctx.nossoNumero
+    // Inter CobV: txid 26–35 chars [a-zA-Z0-9]
+    let txid = ctx.nossoNumero
       ? ctx.nossoNumero.replace(/[^a-zA-Z0-9]/g, '').slice(0, 35)
       : InterPixService.makeTxid(ctx.boletoChargeId || ctx.boletoSaleId);
+    if (txid.length < 26) txid = txid.padEnd(26, '0');
 
     const res = await this.interPix.emitirCobranca({
       txid,
