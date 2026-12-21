@@ -8,6 +8,11 @@ import { UsersService } from '../users/users.service';
 import { UsersRepository } from '../users/users.repository';
 
 const LoginSchema = z.object({ username: z.string(), password: z.string() });
+const ChallengeSchema = z.object({
+  token: z.string().min(10),
+  code: z.string().min(6).max(20),
+});
+const SetupStartSchema = z.object({ token: z.string().min(10) });
 
 @Controller('auth')
 export class AuthController {
@@ -22,6 +27,27 @@ export class AuthController {
   async login(@Body() body: any) {
     const parsed = LoginSchema.parse(body);
     return this.authService.login(parsed.username, parsed.password);
+  }
+
+  @Post('2fa/setup')
+  @UseGuards(ThrottlerGuard)
+  async startSetup(@Body() body: any) {
+    const parsed = SetupStartSchema.parse(body);
+    return this.authService.startTwoFactorSetup(parsed.token);
+  }
+
+  @Post('2fa/setup/confirm')
+  @UseGuards(ThrottlerGuard)
+  async confirmSetup(@Body() body: any) {
+    const parsed = ChallengeSchema.parse(body);
+    return this.authService.confirmTwoFactorSetup(parsed.token, parsed.code);
+  }
+
+  @Post('2fa/verify')
+  @UseGuards(ThrottlerGuard)
+  async verify(@Body() body: any) {
+    const parsed = ChallengeSchema.parse(body);
+    return this.authService.verifyTwoFactorLogin(parsed.token, parsed.code);
   }
 
   /**
@@ -42,7 +68,6 @@ export class AuthController {
   @UseGuards(AuthGuard)
   async myPermissions(@CurrentUser() user: { id: string; role: string }) {
     if (user.role === 'admin') {
-      // Admin tem tudo implicitamente — devolve nada para sinalizar bypass.
       return { isAdmin: true, permissions: [] as { resource: string; level: string }[] };
     }
     const perms = await this.usersRepo.findPermissionsForUser(user.id);

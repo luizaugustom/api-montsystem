@@ -34,6 +34,21 @@ export class User {
   @Column({ default: 0 })
   tokenVersion!: number;
 
+  @Column({ default: false })
+  twoFactorEnabled!: boolean;
+
+  /** Segredo TOTP cifrado. Nunca devolver na API. */
+  @Column({ type: 'text', nullable: true })
+  twoFactorSecret?: string | null;
+
+  /** Segredo temporário enquanto o usuário confirma o autenticador. */
+  @Column({ type: 'text', nullable: true })
+  twoFactorPendingSecret?: string | null;
+
+  /** JSON com hashes bcrypt dos códigos de recuperação. */
+  @Column({ type: 'text', nullable: true })
+  twoFactorBackupHashes?: string | null;
+
   @CreateDateColumn()
   createdAt!: Date;
 

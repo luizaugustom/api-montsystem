@@ -114,7 +114,19 @@ export class UsersService implements OnApplicationBootstrap {
       name: u.name,
       email: u.email ?? null,
       role: u.role,
+      twoFactorEnabled: !!u.twoFactorEnabled,
     };
+  }
+
+  toSafeUser(user: User) {
+    const {
+      passwordHash: _passwordHash,
+      twoFactorSecret: _secret,
+      twoFactorPendingSecret: _pending,
+      twoFactorBackupHashes: _backup,
+      ...rest
+    } = user;
+    return { ...rest, twoFactorEnabled: !!user.twoFactorEnabled };
   }
 
   // ---------- Comandos ----------

@@ -1,6 +1,8 @@
 import { Body, Controller, Delete, Get, Param, Post, Put, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { AuthGuard } from '../auth/auth.guard';
+import { AuthService } from '../auth/auth.service';
+import { CurrentUser } from '../auth/user.decorator';
 import { PermissionsGuard } from '../../shared/guards/permissions.guard';
 import { Permissions } from '../../shared/decorators/permissions.decorator';
 import { UsersService } from './users.service';
@@ -19,6 +21,7 @@ const CreateUserSchema = z.object({
   role: z.enum(['admin', 'user']).optional(),
   active: z.boolean().optional(),
   permissions: z.array(PermissionSchema).optional(),
+  totpCode: z.string().min(6, 'Informe o código de verificação').max(20),
 });
 
 const UpdateUserSchema = z.object({
@@ -28,46 +31,56 @@ const UpdateUserSchema = z.object({
   role: z.enum(['admin', 'user']).optional(),
   active: z.boolean().optional(),
   permissions: z.array(PermissionSchema).optional(),
+  totpCode: z.string().min(6, 'Informe o código de verificação').max(20),
+});
+
+const DeleteUserSchema = z.object({
+  totpCode: z.string().min(6, 'Informe o código de verificação').max(20),
 });
 
 @Controller('users')
 @UseGuards(AuthGuard, PermissionsGuard)
 @Permissions('users', 'edit')
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly auth: AuthService,
+  ) {}
 
   @Get()
   async list() {
     const all = await this.users.list();
-    // nunca devolver passwordHash
-    return all.map(({ passwordHash, ...rest }) => rest);
+    return all.map((user) => this.users.toSafeUser(user));
   }
 
   @Get(':id')
   async findOne(@Param('id') id: string) {
     const u = await this.users.getById(id);
-    const { passwordHash, ...rest } = u;
-    return { ...rest, permissions: u.permissions ?? [] };
+    return { ...this.users.toSafeUser(u), permissions: u.permissions ?? [] };
   }
 
   @Post()
-  async create(@Body() body: any) {
+  async create(@CurrentUser() actor: { id: string }, @Body() body: any) {
     const parsed = CreateUserSchema.parse(body);
-    const created = await this.users.create(parsed);
-    const { passwordHash, ...rest } = created;
-    return rest;
+    await this.auth.assertTwoFactorCode(actor.id, parsed.totpCode);
+    const { totpCode: _totp, ...input } = parsed;
+    const created = await this.users.create(input);
+    return this.users.toSafeUser(created);
   }
 
   @Put(':id')
-  async update(@Param('id') id: string, @Body() body: any) {
+  async update(@CurrentUser() actor: { id: string }, @Param('id') id: string, @Body() body: any) {
     const parsed = UpdateUserSchema.parse(body);
-    const updated = await this.users.update(id, parsed as any);
-    const { passwordHash, ...rest } = updated;
-    return rest;
+    await this.auth.assertTwoFactorCode(actor.id, parsed.totpCode);
+    const { totpCode: _totp, ...input } = parsed;
+    const updated = await this.users.update(id, input as any);
+    return this.users.toSafeUser(updated);
   }
 
   @Delete(':id')
-  async remove(@Param('id') id: string) {
+  async remove(@CurrentUser() actor: { id: string }, @Param('id') id: string, @Body() body: any) {
+    const parsed = DeleteUserSchema.parse(body ?? {});
+    await this.auth.assertTwoFactorCode(actor.id, parsed.totpCode);
     await this.users.remove(id);
     return { ok: true };
   }
