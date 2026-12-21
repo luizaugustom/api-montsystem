@@ -63,7 +63,7 @@ async function bootstrap() {
       return callback(null, false);
     },
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    allowedHeaders: 'Content-Type, Authorization, X-Requested-With, X-Webhook-Token, Client-Token, X-Client-Token',
+    allowedHeaders: 'Content-Type, Authorization, X-Requested-With, X-Webhook-Token, Client-Token, X-Client-Token, X-Settings-Token',
     exposedHeaders: ['Content-Disposition', 'X-Exported-Count', 'X-Missing-Count'],
     credentials: true,
     optionsSuccessStatus: 204,

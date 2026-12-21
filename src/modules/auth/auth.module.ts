@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { AuthGuard } from './auth.guard';
+import { SettingsUnlockGuard } from './settings-unlock.guard';
 import { PermissionsGuard } from '../../shared/guards/permissions.guard';
 import { User } from '../users/entities/user.entity';
 import { UserPermission } from '../users/entities/user-permission.entity';
@@ -14,7 +15,7 @@ import { UsersModule } from '../users/users.module';
     forwardRef(() => UsersModule),
   ],
   controllers: [AuthController],
-  providers: [AuthService, AuthGuard, PermissionsGuard],
-  exports: [AuthService, AuthGuard, PermissionsGuard, UsersModule],
+  providers: [AuthService, AuthGuard, SettingsUnlockGuard, PermissionsGuard],
+  exports: [AuthService, AuthGuard, SettingsUnlockGuard, PermissionsGuard, UsersModule],
 })
 export class AuthModule {}

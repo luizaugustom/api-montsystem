@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Post, Put, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { AuthGuard } from '../auth/auth.guard';
+import { SettingsUnlockGuard } from '../auth/settings-unlock.guard';
 import { AuthService } from '../auth/auth.service';
 import { CurrentUser } from '../auth/user.decorator';
 import { PermissionsGuard } from '../../shared/guards/permissions.guard';
@@ -39,7 +40,7 @@ const DeleteUserSchema = z.object({
 });
 
 @Controller('users')
-@UseGuards(AuthGuard, PermissionsGuard)
+@UseGuards(AuthGuard, PermissionsGuard, SettingsUnlockGuard)
 @Permissions('users', 'edit')
 export class UsersController {
   constructor(

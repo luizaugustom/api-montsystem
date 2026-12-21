@@ -13,6 +13,7 @@ const ChallengeSchema = z.object({
   code: z.string().min(6).max(20),
 });
 const SetupStartSchema = z.object({ token: z.string().min(10) });
+const StepUpSchema = z.object({ code: z.string().min(6).max(20) });
 
 @Controller('auth')
 export class AuthController {
@@ -48,6 +49,14 @@ export class AuthController {
   async verify(@Body() body: any) {
     const parsed = ChallengeSchema.parse(body);
     return this.authService.verifyTwoFactorLogin(parsed.token, parsed.code);
+  }
+
+  /** Segunda confirmação para abrir Configurações. */
+  @Post('2fa/step-up')
+  @UseGuards(AuthGuard, ThrottlerGuard)
+  async stepUp(@CurrentUser() user: { id: string }, @Body() body: any) {
+    const parsed = StepUpSchema.parse(body);
+    return this.authService.confirmSettingsAccess(user.id, parsed.code);
   }
 
   /**

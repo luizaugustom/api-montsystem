@@ -2,13 +2,14 @@ import { Body, Controller, Get, Param, Post, Put, UseGuards } from '@nestjs/comm
 import { IntegrationsService } from './integrations.service';
 import { IntegrationKey } from './integrations-storage';
 import { AuthGuard } from '../auth/auth.guard';
+import { SettingsUnlockGuard } from '../auth/settings-unlock.guard';
 import { PermissionsGuard } from '../../shared/guards/permissions.guard';
 import { Permissions } from '../../shared/decorators/permissions.decorator';
 
 const VALID_KEYS: IntegrationKey[] = ['banco-inter', 'focus-nfe', 'resend', 'meta-whatsapp'];
 
 @Controller('integrations')
-@UseGuards(AuthGuard, PermissionsGuard)
+@UseGuards(AuthGuard, PermissionsGuard, SettingsUnlockGuard)
 export class IntegrationsController {
   constructor(private service: IntegrationsService) {}
 

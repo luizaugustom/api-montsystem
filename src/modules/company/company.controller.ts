@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Post, UseGuards, UploadedFile, UseInterceptors, Logger } from '@nestjs/common';
 import { CompanyService, CompanyConfig } from './company.service';
 import { AuthGuard } from '../auth/auth.guard';
+import { SettingsUnlockGuard } from '../auth/settings-unlock.guard';
 import { PermissionsGuard } from '../../shared/guards/permissions.guard';
 import { Permissions } from '../../shared/decorators/permissions.decorator';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -53,6 +54,7 @@ export class CompanyController {
   }
 
   @Post()
+  @UseGuards(SettingsUnlockGuard)
   @Permissions('company', 'edit')
   async saveConfig(@Body() body: CompanyConfig) {
     const res = await this.service.save(body);
@@ -62,6 +64,7 @@ export class CompanyController {
   }
 
   @Post('certificate')
+  @UseGuards(SettingsUnlockGuard)
   @UseInterceptors(FileInterceptor('file'))
   @Permissions('company', 'edit')
   async uploadCertificate(@UploadedFile() file: Express.Multer.File, @Body('password') password: string) {
@@ -91,6 +94,7 @@ export class CompanyController {
   }
 
   @Get('certificate-info')
+  @UseGuards(SettingsUnlockGuard)
   @Permissions('company', 'view')
   async certificateInfo() {
     const cfg = await this.service.get();

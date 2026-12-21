@@ -25,7 +25,7 @@ export interface JwtPayload {
   sub: string;
   username: string;
   tokenVersion: number;
-  purpose?: '2fa-login' | '2fa-setup';
+  purpose?: '2fa-login' | '2fa-setup' | 'settings';
 }
 
 @Injectable()
@@ -113,10 +113,32 @@ export class AuthService {
     const user = await this.users.findById(userId);
     if (!user) throw new UnauthorizedException('Usuário não encontrado');
     if (!user.twoFactorEnabled || !user.twoFactorSecret) {
-      throw new BadRequestException('Ative a verificação em duas etapas para editar contas.');
+      throw new BadRequestException('Ative a verificação em duas etapas para continuar.');
     }
     const ok = await this.consumeTwoFactorCode(user, code);
     if (!ok) throw new UnauthorizedException('Código de verificação inválido');
+  }
+
+  async confirmSettingsAccess(userId: string, code: string) {
+    await this.assertTwoFactorCode(userId, code);
+    const user = await this.users.findById(userId);
+    if (!user) throw new UnauthorizedException('Usuário não encontrado');
+    const settingsToken = jwt.sign(
+      { sub: user.id, username: user.username, tokenVersion: user.tokenVersion, purpose: 'settings' },
+      SECRET,
+      { expiresIn: '30m' },
+    );
+    return { settingsToken, expiresIn: 1800 };
+  }
+
+  verifySettingsToken(token: string): JwtPayload {
+    try {
+      const payload = jwt.verify(token, SECRET) as JwtPayload;
+      if (payload.purpose !== 'settings') throw new Error('purpose');
+      return payload;
+    } catch {
+      throw new UnauthorizedException('Confirme a verificação em duas etapas para acessar as configurações.');
+    }
   }
 
   verifyToken(token: string): JwtPayload {
