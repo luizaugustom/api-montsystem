@@ -122,6 +122,7 @@ export class MonthlyChargesService {
     charge.status = MonthlyChargeStatus.PAID;
     charge.paidAt = boleto.paidAt || new Date().toISOString().slice(0, 10);
     await this.repo.save(charge);
+    await this.advanceNextPaymentIfNeeded(charge);
 
     this.eventos.emit('monthly-charge.paid', { charge, boleto });
 
@@ -223,12 +224,24 @@ export class MonthlyChargesService {
     return this.repo.findOverdue(dayjs().format('YYYY-MM-DD'));
   }
 
+  /** Se o cadastro ainda aponta para o vencimento pago, avança um mês. */
+  private async advanceNextPaymentIfNeeded(charge: MonthlyCharge) {
+    const customer = await this.customersRepo.findOne(charge.customerId);
+    if (!customer?.nextPaymentDate) return;
+    const current = String(customer.nextPaymentDate).slice(0, 10);
+    const due = String(charge.vencimento).slice(0, 10);
+    if (current > due) return;
+    customer.nextPaymentDate = dayjs(due).add(1, 'month').format('YYYY-MM-DD');
+    await this.customersRepo.save(customer);
+  }
+
   async markAsPaid(id: string): Promise<MonthlyCharge> {
     const c = await this.findOne(id);
     if (c.status === MonthlyChargeStatus.PAID) return c;
     c.status = MonthlyChargeStatus.PAID;
     c.paidAt = new Date().toISOString().slice(0, 10);
     await this.repo.save(c);
+    await this.advanceNextPaymentIfNeeded(c);
     this.eventos.emit('monthly-charge.paid', { charge: c });
 
     // Verifica se a venda inteira está quitada e dispara sale.paid
